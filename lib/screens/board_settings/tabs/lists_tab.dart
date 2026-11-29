@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../data/app_data.dart';
+import '../../../../main.dart';
 import '../../../../theme/app_theme.dart';
 
 class ListsTab extends StatefulWidget {
@@ -14,8 +15,6 @@ class ListsTab extends StatefulWidget {
 }
 
 class _ListsTabState extends State<ListsTab> {
-  // Menyimpan state warna secara lokal (Kustomisasi UI)
-  // Karena struktur bawaan board['lists'] pada AppDataController hanya berupa teks
   final Map<String, int> _listColors = {};
 
   final List<int> _availableColors = [
@@ -29,20 +28,93 @@ class _ListsTabState extends State<ListsTab> {
     0xFFF43F5E, // Pink
   ];
 
-  // Mendapatkan warna list, menggunakan fallback sesuai gambar desain jika belum diubah
+  @override
+  void initState() {
+    super.initState();
+    _loadListColors();
+  }
+
+  Future<void> _loadListColors() async {
+    try {
+      final rows = await supabase
+          .from('board_lists')
+          .select('title, color')
+          .eq('board_id', widget.boardId);
+      if (!mounted) return;
+      setState(() {
+        for (final row in rows) {
+          if (row['title'] != null && row['color'] is int) {
+            _listColors[row['title'].toString()] = row['color'] as int;
+          }
+        }
+      });
+    } catch (_) {
+      // Kolom color opsional di database; tetap gunakan warna lokal jika belum ada
+    }
+  }
+
   int _getListColor(String listName, int index) {
     if (_listColors.containsKey(listName)) {
       return _listColors[listName]!;
     }
-    // Memberikan warna default berurutan agar sesuai dengan gambar mock-up desain
     final defaults = [0xFF94A3B8, 0xFF3B82F6, 0xFFFBBF24, 0xFF22C55E];
     return index < defaults.length ? defaults[index] : _availableColors[0];
   }
 
-  // ==========================================================
-  // MODAL 1: Opsi Menu Titik Tiga (Ubah Nama & Ubah Warna)
-  // ==========================================================
-  void _showOptionsModal(String listName, int index) {
+  void _showAddListDialog() {
+    final ctrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedLg),
+        title: Text(
+          'Tambah List Baru',
+          style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: AppTextStyles.inputText,
+          decoration: const InputDecoration(
+            hintText: 'Contoh: Sedang Dikerjakan',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final title = ctrl.text.trim();
+              if (title.isEmpty) return;
+              Navigator.pop(ctx);
+              await AppDataController.instance.addBoardList(
+                widget.boardId,
+                title,
+              );
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('List "$title" ditambahkan'),
+                    backgroundColor: AppColors.primary,
+                  ),
+                );
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Tambah'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showOptionsModal(String listName, int index, bool isLocked) {
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surface,
@@ -66,10 +138,10 @@ class _ListsTabState extends State<ListsTab> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Pengelolaan List',
+                  'Kelola "$listName"',
                   style: AppTextStyles.cardTitle.copyWith(fontSize: 16),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 ListTile(
                   leading: const Icon(
                     Icons.edit_outlined,
@@ -78,7 +150,7 @@ class _ListsTabState extends State<ListsTab> {
                   title: Text('Ubah Nama List', style: AppTextStyles.inputText),
                   onTap: () {
                     Navigator.pop(context);
-                    _showRenameDialog(listName); // Buka dialog ubah nama
+                    _showRenameDialog(listName);
                   },
                 ),
                 ListTile(
@@ -92,10 +164,44 @@ class _ListsTabState extends State<ListsTab> {
                   ),
                   onTap: () {
                     Navigator.pop(context);
-                    _showColorPickerDialog(
+                    _showColorPickerDialog(listName, index);
+                  },
+                ),
+                ListTile(
+                  leading: Icon(
+                    isLocked
+                        ? Icons.lock_open_rounded
+                        : Icons.lock_outline_rounded,
+                    color: AppColors.primary,
+                  ),
+                  title: Text(
+                    isLocked ? 'Buka Kunci List' : 'Kunci List',
+                    style: AppTextStyles.inputText,
+                  ),
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await AppDataController.instance.toggleListLock(
+                      widget.boardId,
                       listName,
-                      index,
-                    ); // Buka dialog ubah warna
+                    );
+                  },
+                ),
+                Divider(height: 1, color: AppColors.borderLight),
+                ListTile(
+                  leading: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: AppColors.error,
+                  ),
+                  title: const Text(
+                    'Hapus List',
+                    style: TextStyle(
+                      color: AppColors.error,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _showDeleteListDialog(listName);
                   },
                 ),
               ],
@@ -106,9 +212,6 @@ class _ListsTabState extends State<ListsTab> {
     );
   }
 
-  // ==========================================================
-  // MODAL 2: Dialog Ubah Nama List
-  // ==========================================================
   void _showRenameDialog(String oldName) {
     final TextEditingController ctrl = TextEditingController(text: oldName);
     showDialog(
@@ -131,13 +234,12 @@ class _ListsTabState extends State<ListsTab> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               final newName = ctrl.text.trim();
               if (newName.isNotEmpty && newName != oldName) {
-                // Pindahkan state memori warna ke key/nama yang baru agar warna tidak reset
                 if (_listColors.containsKey(oldName)) {
                   setState(() {
                     _listColors[newName] = _listColors[oldName]!;
@@ -145,22 +247,27 @@ class _ListsTabState extends State<ListsTab> {
                   });
                 }
 
-                // Panggil Global Controller untuk mengubah nama (Memengaruhi tab lain/Task)
-                AppDataController.instance.renameBoardList(
+                Navigator.pop(ctx);
+                await AppDataController.instance.renameBoardList(
                   widget.boardId,
                   oldName,
                   newName,
                 );
 
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Nama list berhasil diubah'),
-                    backgroundColor: AppColors.primary,
-                  ),
-                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Nama list berhasil diubah'),
+                      backgroundColor: AppColors.primary,
+                    ),
+                  );
+                }
               }
             },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
             child: const Text('Simpan'),
           ),
         ],
@@ -168,9 +275,6 @@ class _ListsTabState extends State<ListsTab> {
     );
   }
 
-  // ==========================================================
-  // MODAL 3: Dialog Ubah Warna List
-  // ==========================================================
   void _showColorPickerDialog(String listName, int index) {
     int currentColor = _getListColor(listName, index);
 
@@ -225,18 +329,29 @@ class _ListsTabState extends State<ListsTab> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text(
+                child: Text(
                   'Batal',
-                  style: TextStyle(color: Colors.grey),
+                  style: TextStyle(color: AppColors.textMuted),
                 ),
               ),
               ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   setState(() {
                     _listColors[listName] = currentColor;
                   });
                   Navigator.pop(ctx);
+                  try {
+                    await supabase
+                        .from('board_lists')
+                        .update({'color': currentColor})
+                        .eq('board_id', widget.boardId)
+                        .eq('title', listName);
+                  } catch (_) {}
                 },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                ),
                 child: const Text('Simpan Warna'),
               ),
             ],
@@ -246,143 +361,282 @@ class _ListsTabState extends State<ListsTab> {
     );
   }
 
+  void _showDeleteListDialog(String listName) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedLg),
+        title: Text(
+          'Hapus List?',
+          style: AppTextStyles.screenTitle.copyWith(
+            fontSize: 18,
+            color: AppColors.error,
+          ),
+        ),
+        content: Text(
+          'List "$listName" dan semua tugas di dalamnya akan dihapus permanen.',
+          style: AppTextStyles.cardSubtitle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await AppDataController.instance.deleteBoardList(
+                  widget.boardId,
+                  listName,
+                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('List berhasil dihapus'),
+                      backgroundColor: AppColors.primary,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Gagal menghapus list: $e'),
+                      backgroundColor: AppColors.error,
+                    ),
+                  );
+                }
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: AppDataController.instance,
+      listenable: Listenable.merge([
+        AppDataController.instance,
+        AppThemeController.instance,
+      ]),
       builder: (context, _) {
         final board = AppDataController.instance.boards.firstWhere(
-          (b) => b['id'] == widget.boardId,
-          orElse: () => {'lists': <String>[]},
+          (b) => b['id'].toString() == widget.boardId,
+          orElse: () => {'lists': <String>[], 'lockedLists': <String>[]},
         );
         final List<String> lists = List<String>.from(board['lists'] ?? []);
-
-        // Dummy data fallback agar jika belum ada list, tampilan mengikuti desain
-        if (lists.isEmpty) {
-          lists.addAll([
-            'Belum Dimulai',
-            'Sedang Dikerjakan',
-            'Dalam Review',
-            'Selesai',
-          ]);
-        }
+        final List<String> lockedLists = List<String>.from(
+          board['lockedLists'] ?? [],
+        );
 
         final allTasks = AppDataController.instance.tasks
-            .where((t) => t['boardId'] == widget.boardId)
+            .where((t) => t['boardId'].toString() == widget.boardId)
             .toList();
 
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          physics: const BouncingScrollPhysics(),
-          children: [
-            // Header Daftar List
-            Text(
-              'Daftar List',
-              style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+        return RefreshIndicator(
+          color: AppColors.primary,
+          onRefresh: () async {
+            final userId =
+                AppDataController.instance.currentUserProfile['id']
+                    ?.toString() ??
+                '';
+            if (userId.isNotEmpty) {
+              await AppDataController.instance.loadUserBoards(userId);
+            }
+            await AppDataController.instance.loadTasksForBoard(widget.boardId);
+            await _loadListColors();
+          },
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
             ),
-            const SizedBox(height: 16),
-
-            // Item-item List
-            ...List.generate(lists.length, (index) {
-              final listTitle = lists[index];
-              final int taskCount = allTasks
-                  .where((t) => t['listName'] == listTitle)
-                  .length;
-
-              // Mock task count jika tabel tugas kosong (Sesuai jumlah di desain UI)
-              final displayTaskCount = taskCount > 0
-                  ? taskCount
-                  : [2, 4, 1, 7][index % 4];
-
-              return Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: AppRadius.roundedLg,
-                  border: Border.all(color: AppColors.borderLight, width: 1.2),
-                  boxShadow: const [AppShadows.card],
-                ),
-                child: Row(
-                  children: [
-                    // Icon Titik Tiga (Aksi Pengelolaan)
-                    GestureDetector(
-                      onTap: () {
-                        if (widget.isManager) {
-                          _showOptionsModal(listTitle, index);
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Hanya Pembuat Board yang dapat mengelola list.',
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      behavior: HitTestBehavior
-                          .opaque, // Pastikan tap area terdeteksi dengan baik
-                      child: const Padding(
-                        padding: EdgeInsets.only(
-                          right: 14.0,
-                          top: 4.0,
-                          bottom: 4.0,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Daftar List (${lists.length})',
+                    style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+                  ),
+                  if (widget.isManager)
+                    OutlinedButton.icon(
+                      onPressed: _showAddListDialog,
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text(
+                        'Tambah List',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
-                        child: Icon(
-                          Icons.more_vert_rounded,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        backgroundColor: AppColors.surface,
+                        side: const BorderSide(
                           color: AppColors.primary,
-                          size: 24,
+                          width: 1.2,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        minimumSize: Size.zero,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (lists.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(32),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: AppRadius.roundedLg,
+                    border: Border.all(color: AppColors.borderLight),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.view_column_outlined,
+                        size: 42,
+                        color: AppColors.textMuted,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Belum ada list di board ini',
+                        style: AppTextStyles.cardTitle.copyWith(fontSize: 14),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Tambahkan kolom list untuk mengelompokkan tugas tim.',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyles.cardSubtitle.copyWith(
+                          fontSize: 12,
                         ),
                       ),
-                    ),
+                    ],
+                  ),
+                )
+              else
+                ...List.generate(lists.length, (index) {
+                  final listTitle = lists[index];
+                  final bool isLocked = lockedLists.contains(listTitle);
+                  final int taskCount = allTasks
+                      .where((t) => t['listName'] == listTitle)
+                      .length;
 
-                    // Kotak Warna
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: Color(_getListColor(listTitle, index)),
-                        borderRadius: BorderRadius.circular(8),
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: AppRadius.roundedLg,
+                      border: Border.all(
+                        color: AppColors.borderLight,
+                        width: 1.2,
                       ),
+                      boxShadow: const [AppShadows.card],
                     ),
-                    const SizedBox(width: 14),
-
-                    // Nama List & Task Count
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            listTitle,
-                            style: AppTextStyles.cardTitle.copyWith(
-                              fontSize: 14,
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            if (widget.isManager) {
+                              _showOptionsModal(listTitle, index, isLocked);
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Hanya Pembuat Board yang dapat mengelola list.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          child: const Padding(
+                            padding: EdgeInsets.only(
+                              right: 14.0,
+                              top: 4.0,
+                              bottom: 4.0,
+                            ),
+                            child: Icon(
+                              Icons.more_vert_rounded,
+                              color: AppColors.primary,
+                              size: 24,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '$displayTaskCount tugas',
-                            style: AppTextStyles.cardSubtitle.copyWith(
-                              fontSize: 12,
-                            ),
+                        ),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Color(_getListColor(listTitle, index)),
+                            borderRadius: BorderRadius.circular(8),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      listTitle,
+                                      style: AppTextStyles.cardTitle.copyWith(
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isLocked) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.lock_rounded,
+                                      size: 14,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$taskCount tugas',
+                                style: AppTextStyles.cardSubtitle.copyWith(
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppColors.textMuted,
+                          size: 20,
+                        ),
+                      ],
                     ),
-
-                    // Chevron Kanan
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppColors.textMuted,
-                      size: 20,
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ],
+                  );
+                }),
+            ],
+          ),
         );
       },
     );

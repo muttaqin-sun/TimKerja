@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../main.dart';
@@ -29,16 +30,20 @@ class TaskService {
     try {
       final res = await supabase
           .from('tasks')
-          .select(
-            '*, subtasks(*), task_comments(*, profiles(name, avatar_color)), task_attachments(*), task_members(*, profiles(id, name, avatar_color))',
-          )
+          .select('''
+            *,
+            subtasks(id, title, is_done),
+            task_comments(id, text, created_at, profiles(name, avatar_color)),
+            task_attachments(id, name, url, type, created_at),
+            task_members(id, user_id)
+          ''')
           .inFilter('board_id', boardIds)
           .order('position', ascending: true)
           .order('created_at', ascending: true);
 
       return List<Map<String, dynamic>>.from(res);
     } catch (e) {
-      print('ERROR fetchTasksForBoards: $e');
+      debugPrint('ERROR fetchTasksForBoards: $e');
       return [];
     }
   }
@@ -133,17 +138,21 @@ class TaskService {
     String boardId,
   ) async {
     try {
-      final res = await supabase
+      final response = await supabase
           .from('tasks')
-          .select(
-            '*, subtasks(*), task_comments(*, profiles(name, avatar_color))',
-          )
+          .select('''
+            *,
+            subtasks(id, title, is_done),
+            task_comments(id, text, created_at, profiles(name, avatar_color)),
+            task_attachments(id, name, url, type, created_at),
+            task_members(id, user_id)
+          ''')
           .eq('board_id', boardId)
-          .order('position', ascending: true)
-          .order('created_at', ascending: true);
+          .order('position', ascending: true);
 
-      return List<Map<String, dynamic>>.from(res);
+      return List<Map<String, dynamic>>.from(response);
     } catch (e) {
+      debugPrint('Error fetchTasksByBoard: $e');
       return [];
     }
   }
@@ -427,20 +436,52 @@ class TaskService {
   static Future<Map<String, dynamic>?> addTaskAttachment({
     required String taskId,
     required String name,
-    required String url,
+    String? url,
     String type = 'link',
   }) async {
-    final res = await supabase
+    final response = await supabase
         .from('task_attachments')
         .insert({'task_id': taskId, 'name': name, 'url': url, 'type': type})
         .select()
         .single();
-    return Map<String, dynamic>.from(res);
+    return response;
   }
 
   /// Hapus lampiran dari database
   static Future<void> deleteTaskAttachment(String attachmentId) async {
     await supabase.from('task_attachments').delete().eq('id', attachmentId);
+  }
+
+  /// Tugaskan anggota board ke task
+  static Future<void> assignTaskMember({
+    required String taskId,
+    required String userId,
+  }) async {
+    final existing = await supabase
+        .from('task_members')
+        .select('id')
+        .eq('task_id', taskId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+    if (existing == null) {
+      await supabase.from('task_members').insert({
+        'task_id': taskId,
+        'user_id': userId,
+      });
+    }
+  }
+
+  /// Lepas anggota dari task
+  static Future<void> removeTaskMember({
+    required String taskId,
+    required String userId,
+  }) async {
+    await supabase
+        .from('task_members')
+        .delete()
+        .eq('task_id', taskId)
+        .eq('user_id', userId);
   }
 
   /// Sinkronkan daftar anggota yang ditugaskan pada task ke tabel task_members

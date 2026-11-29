@@ -12,12 +12,17 @@ import '../widgets/mention_suggestion_box.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'dart:io';
+import 'dart:async';
 
 class AppDataController extends ChangeNotifier {
   static final AppDataController instance = AppDataController._internal();
   AppDataController._internal();
 
   RealtimeChannel? _notifChannel;
+
+  RealtimeChannel? _globalSyncChannel;
+  Timer? _globalRefreshDebounce;
+  Timer? _deadlineTimer;
 
   String currentUserRole =
       'Anggota'; // Default awal, akan di-update oleh Supabase
@@ -139,6 +144,7 @@ class AppDataController extends ChangeNotifier {
     }
 
     await initNotificationsRealtime();
+    await initGlobalRealtimeSync();
 
     for (final b in boards) {
       final bid = b['id']?.toString() ?? '';
@@ -146,14 +152,22 @@ class AppDataController extends ChangeNotifier {
         checkAndNotifyTaskDeadlines(bid);
       }
     }
+    startDeadlineWatcher();
     await loadRecentActivities();
 
     notifyListeners();
   }
 
   Map<String, dynamic> _mapRawTaskToLocal(Map<String, dynamic> raw) {
+    final String boardId = raw['board_id']?.toString() ?? '';
+    final boardObj = boards.firstWhere(
+      (b) => b['id'].toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    final List boardMembersList = (boardObj['members'] as List?) ?? [];
+
     final List rawSubtasks = raw['subtasks'] as List? ?? [];
-    final List<Map<String, dynamic>> subtasksList = rawSubtasks
+    final List subtasksList = rawSubtasks
         .map(
           (s) => {
             'id': s['id'],
@@ -164,7 +178,7 @@ class AppDataController extends ChangeNotifier {
         .toList();
 
     final List rawComments = raw['task_comments'] as List? ?? [];
-    final List<Map<String, dynamic>> commentsList = rawComments.map((c) {
+    final List commentsList = rawComments.map((c) {
       final prof = c['profiles'] as Map? ?? {};
       return {
         'id': c['id'],
@@ -175,7 +189,7 @@ class AppDataController extends ChangeNotifier {
     }).toList();
 
     final List rawAttachments = raw['task_attachments'] as List? ?? [];
-    final List<Map<String, dynamic>> attachmentsList = rawAttachments
+    final List attachmentsList = rawAttachments
         .map(
           (a) => {
             'id': a['id'].toString(),
@@ -187,18 +201,24 @@ class AppDataController extends ChangeNotifier {
         .toList();
 
     final List rawMembers = raw['task_members'] as List? ?? [];
-    final List<Map<String, dynamic>> membersList = rawMembers.map((tm) {
+    final List membersList = rawMembers.map((tm) {
       final prof = tm['profiles'] as Map? ?? {};
+      final String uid = (prof['id'] ?? tm['user_id'] ?? '').toString();
+      final matchedMember = boardMembersList.firstWhere(
+        (bm) => bm is Map && bm['userId']?.toString() == uid,
+        orElse: () => <String, dynamic>{},
+      );
+
       return {
-        'userId': (prof['id'] ?? tm['user_id'] ?? '').toString(),
-        'name': prof['name']?.toString() ?? 'Anggota',
-        'color': prof['avatar_color'] ?? 0xFF00A896,
+        'userId': uid,
+        'name': matchedMember['name'] ?? prof['name']?.toString() ?? 'Anggota',
+        'color': matchedMember['color'] ?? prof['avatar_color'] ?? 0xFF00A896,
       };
     }).toList();
 
     return {
       'id': raw['id'].toString(),
-      'boardId': raw['board_id'].toString(),
+      'boardId': boardId,
       'listName': raw['list_name'] ?? 'To Do',
       'title': raw['title'] ?? '',
       'status': raw['status'] ?? 'To Do',
@@ -285,44 +305,9 @@ class AppDataController extends ChangeNotifier {
     final fetched = await TaskService.fetchAllUserTasks(userId);
     tasks = fetched.map((raw) {
       final board = raw['boards'] as Map? ?? {};
-      final List rawSubtasks = raw['subtasks'] as List? ?? [];
-      final List<Map<String, dynamic>> subtasksList = rawSubtasks
-          .map(
-            (s) => {
-              'id': s['id'],
-              'title': s['title'] ?? '',
-              'isDone': s['is_done'] ?? false,
-            },
-          )
-          .toList();
-
-      return {
-        'id': raw['id'].toString(),
-        'boardId': raw['board_id'].toString(),
-        'boardName': board['title'] ?? '',
-        'listName': raw['list_name'] ?? 'To Do',
-        'title': raw['title'] ?? '',
-        'status': raw['status'] ?? 'To Do',
-        'priority': raw['priority'] ?? 'Low',
-        'date': raw['due_date'] ?? 'No Date',
-        'desc': raw['description'] ?? '',
-        'isDone': raw['is_done'] ?? false,
-        'coverColor': raw['cover_color'],
-        'coverSize': raw['cover_size'] ?? 'header',
-        'reviewStatus': raw['review_status']?.toString() ?? 'none',
-        'dueNotified': raw['due_notified'] == true,
-        'reviewNote': raw['review_note']?.toString(),
-        'startDate': raw['start_date'],
-        'startTime': raw['start_time'],
-        'dueDate': raw['due_date'],
-        'dueTime': raw['due_time'],
-        'reminder': raw['reminder'] ?? '1 hari sebelumnya',
-        'addMeToCard': false,
-        'subtasks': subtasksList,
-        'comments': [],
-        'attachments': [],
-        'members': [],
-      };
+      final mapped = _mapRawTaskToLocal(raw);
+      mapped['boardName'] = board['title'] ?? '';
+      return mapped;
     }).toList();
 
     notifyListeners();
@@ -655,6 +640,75 @@ class AppDataController extends ChangeNotifier {
         .subscribe();
   }
 
+  /// Listener Realtime Global untuk menyinkronkan Tasks, Penugasan, & Activity Logs
+  /// secara langsung ke HomeTab dan TasksTab
+  Future<void> initGlobalRealtimeSync() async {
+    final userId = currentUserProfile['id']?.toString() ?? '';
+    if (userId.isEmpty) return;
+
+    if (_globalSyncChannel != null) {
+      await supabase.removeChannel(_globalSyncChannel!);
+      _globalSyncChannel = null;
+    }
+
+    void scheduleGlobalRefresh() {
+      _globalRefreshDebounce?.cancel();
+      _globalRefreshDebounce = Timer(
+        const Duration(milliseconds: 500),
+        () async {
+          final boardIds = boards
+              .map((b) => b['id']?.toString() ?? '')
+              .where((id) => id.isNotEmpty)
+              .toList();
+
+          if (boardIds.isNotEmpty) {
+            final allRawTasks = await TaskService.fetchTasksForBoards(boardIds);
+            tasks = allRawTasks.map(_mapRawTaskToLocal).toList();
+          }
+          await loadRecentActivities();
+          notifyListeners();
+        },
+      );
+    }
+
+    _globalSyncChannel = supabase
+        .channel('global_workspace_sync_$userId')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'tasks',
+          callback: (payload) {
+            final record = payload.newRecord.isNotEmpty
+                ? payload.newRecord
+                : payload.oldRecord;
+            final boardId = record['board_id']?.toString() ?? '';
+            final isMyBoard = boards.any((b) => b['id']?.toString() == boardId);
+            if (isMyBoard || boardId.isEmpty) {
+              scheduleGlobalRefresh();
+            }
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'task_members',
+          callback: (_) => scheduleGlobalRefresh(),
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'activity_logs',
+          callback: (payload) {
+            final boardId = payload.newRecord['board_id']?.toString() ?? '';
+            final isMyBoard = boards.any((b) => b['id']?.toString() == boardId);
+            if (isMyBoard || boardId.isEmpty) {
+              scheduleGlobalRefresh();
+            }
+          },
+        )
+        .subscribe();
+  }
+
   Future<void> markNotificationAsRead(String notifId) async {
     final idx = notifications.indexWhere((n) => n['id'] == notifId);
     if (idx != -1 && notifications[idx]['isRead'] == false) {
@@ -788,7 +842,7 @@ class AppDataController extends ChangeNotifier {
   /// Simpan anggota yang ditugaskan ke task & kirim notifikasi 'Assignments' ke anggota baru
   Future<void> updateTaskAssignees({
     required String taskId,
-    required List<Map<String, dynamic>> selectedMembers,
+    required List selectedMembers,
   }) async {
     final idx = tasks.indexWhere((t) => t['id'].toString() == taskId);
     if (idx == -1) return;
@@ -797,7 +851,6 @@ class AppDataController extends ChangeNotifier {
     final String boardId = task['boardId']?.toString() ?? '';
     final String taskTitle = task['title']?.toString() ?? 'Tugas';
 
-    // Ambil ID anggota lama agar notifikasi hanya terkirim ke anggota yang baru ditambahkan
     final List oldMembers = (task['members'] as List?) ?? [];
     final Set<String> oldIds = oldMembers
         .map((m) => (m is Map ? m['userId']?.toString() : '') ?? '')
@@ -813,14 +866,14 @@ class AppDataController extends ChangeNotifier {
         .where((id) => !oldIds.contains(id))
         .toList();
 
-    // Perbarui state UI lokal secara instan
-    task['members'] = List<Map<String, dynamic>>.from(selectedMembers);
-    notifyListeners();
-
-    // Simpan ke tabel task_members di Supabase
+    // 1. Simpan ke Supabase terlebih dahulu
     await TaskService.syncTaskMembers(taskId: taskId, userIds: newIds);
 
-    // Kirim notifikasi kategori 'Assignments' ke anggota yang baru ditugaskan
+    // 2. Setelah database sukses menyimpan, perbarui state UI lokal
+    task['members'] = List<dynamic>.from(selectedMembers);
+    notifyListeners();
+
+    // 3. Kirim notifikasi kategori 'Assignments' ke anggota yang baru ditugaskan
     if (newlyAddedIds.isNotEmpty && boardId.isNotEmpty) {
       await notifyTaskAssigned(
         boardId: boardId,
@@ -1138,6 +1191,37 @@ class AppDataController extends ChangeNotifier {
         referenceId: taskId,
       );
     }
+  }
+
+  /// Menjalankan pengecekan tenggat waktu tugas & polling secara berkala tiap 30 detik
+  void startDeadlineWatcher() {
+    _deadlineTimer?.cancel();
+    _deadlineTimer = Timer.periodic(const Duration(seconds: 30), (_) async {
+      final userId = currentUserProfile['id']?.toString() ?? '';
+      if (userId.isEmpty) return;
+
+      for (final b in boards) {
+        final bid = b['id']?.toString() ?? '';
+        if (bid.isNotEmpty) {
+          await checkAndNotifyTaskDeadlines(bid);
+        }
+
+        // Evaluasi juga polling aktif yang baru melewati batas waktu
+        if (b['polls'] is List) {
+          for (final p in (b['polls'] as List)) {
+            if (p is Map && p['isClosed'] != true && p['dueDate'] is DateTime) {
+              if (DateTime.now().isAfter(p['dueDate'] as DateTime)) {
+                p['isClosed'] = true;
+              }
+            }
+          }
+        }
+      }
+
+      // Picu rebuild seluruh layar yang mendengarkan AppDataController
+      // agar UI penguncian overdue langsung aktif tanpa pindah halaman
+      notifyListeners();
+    });
   }
 
   /// Alias / backward compatibility untuk pengecekan tenggat seluruh task di semua board

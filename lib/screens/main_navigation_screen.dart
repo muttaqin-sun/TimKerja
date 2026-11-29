@@ -7,6 +7,8 @@ import 'tasks_tab.dart';
 import 'notifications_tab.dart';
 import 'profile_tab.dart';
 
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
@@ -24,14 +26,28 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     AppDataController.instance.currentNavIndex.addListener(
       _onExternalTabChange,
     );
+    _ensureInitialDataLoaded();
   }
 
   void _onExternalTabChange() {
-    final targetIndex = AppDataController.instance.currentNavIndex.value;
-    if (mounted && _currentIndex != targetIndex) {
-      setState(() {
-        _currentIndex = targetIndex;
-      });
+    final index = AppDataController.instance.currentNavIndex.value;
+    if (!mounted || index == _currentIndex) return;
+
+    setState(() {
+      _currentIndex = index;
+    });
+  }
+
+  Future<void> _ensureInitialDataLoaded() async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null || uid.isEmpty) return;
+
+    if (AppDataController.instance.currentUserProfile['id'] == null) {
+      await AppDataController.instance.loadUserProfile(uid);
+    }
+    if (AppDataController.instance.boards.isEmpty ||
+        AppDataController.instance.tasks.isEmpty) {
+      await AppDataController.instance.loadUserBoards(uid);
     }
   }
 

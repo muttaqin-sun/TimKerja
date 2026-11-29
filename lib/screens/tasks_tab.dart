@@ -14,16 +14,13 @@ class TasksTab extends StatefulWidget {
 
 class _TasksTabState extends State<TasksTab> {
   String _selectedFilter = 'All';
+  bool _onlyMyTasks = false;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
   @override
   void initState() {
     super.initState();
-    final userId = AppDataController.instance.currentUserProfile['id'];
-    if (userId != null && userId.toString().isNotEmpty) {
-      AppDataController.instance.loadAllUserTasks(userId.toString());
-    }
   }
 
   @override
@@ -104,56 +101,115 @@ class _TasksTabState extends State<TasksTab> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Pill Filter Chips
+                  // Pill Filter Chips (Status + Filter "Tugas Saya")
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     physics: const BouncingScrollPhysics(),
                     child: Row(
-                      children: ['All', 'To Do', 'In Progress', 'Done'].map((
-                        filter,
-                      ) {
-                        final isSelected = _selectedFilter == filter;
-                        return Padding(
+                      children: [
+                        // Chip Filter Tugas Saya
+                        Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: GestureDetector(
                             onTap: () {
                               setState(() {
-                                _selectedFilter = filter;
+                                _onlyMyTasks = !_onlyMyTasks;
                               });
                             },
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 200),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
+                                horizontal: 14,
                                 vertical: 8,
                               ),
                               decoration: BoxDecoration(
-                                color: isSelected
+                                color: _onlyMyTasks
                                     ? AppColors.primary
                                     : AppColors.surface,
                                 borderRadius: AppRadius.roundedPill,
                                 border: Border.all(
-                                  color: isSelected
+                                  color: _onlyMyTasks
                                       ? AppColors.primary
                                       : AppColors.borderLight,
                                   width: 1.2,
                                 ),
                               ),
-                              child: Text(
-                                filter,
-                                style: AppTextStyles.filterChipText.copyWith(
-                                  color: isSelected
-                                      ? AppColors.textLight
-                                      : AppColors.textSecondary,
-                                  fontWeight: isSelected
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.person_pin_rounded,
+                                    size: 15,
+                                    color: _onlyMyTasks
+                                        ? AppColors.textLight
+                                        : AppColors.primary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Tugas Saya',
+                                    style: AppTextStyles.filterChipText
+                                        .copyWith(
+                                          color: _onlyMyTasks
+                                              ? AppColors.textLight
+                                              : AppColors.textSecondary,
+                                          fontWeight: _onlyMyTasks
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                        ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        );
-                      }).toList(),
+                        ),
+
+                        // Chip Filter Status
+                        ...['All', 'To Do', 'In Progress', 'Done'].map((
+                          filter,
+                        ) {
+                          final isSelected = _selectedFilter == filter;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: GestureDetector(
+                              onTap: () {
+                                setState(() {
+                                  _selectedFilter = filter;
+                                });
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : AppColors.surface,
+                                  borderRadius: AppRadius.roundedPill,
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? AppColors.primary
+                                        : AppColors.borderLight,
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Text(
+                                  filter,
+                                  style: AppTextStyles.filterChipText.copyWith(
+                                    color: isSelected
+                                        ? AppColors.textLight
+                                        : AppColors.textSecondary,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -164,18 +220,36 @@ class _TasksTabState extends State<TasksTab> {
                       listenable: AppDataController.instance,
                       builder: (context, _) {
                         // 1. Ambil data asli
-                        List<Map<String, dynamic>> displayTasks = List.from(
-                          AppDataController.instance.tasks,
-                        );
+                        List displayTasks = AppDataController.instance.tasks
+                            .map((t) => Map<String, dynamic>.from(t as Map))
+                            .toList();
 
-                        // 2. Filter Kategori (All, To Do, dsb)
+                        // 2. Filter "Tugas Saya" (berdasarkan penugasan task_members)
+                        if (_onlyMyTasks) {
+                          final currentUserId =
+                              AppDataController
+                                  .instance
+                                  .currentUserProfile['id']
+                                  ?.toString() ??
+                              '';
+                          displayTasks = displayTasks.where((t) {
+                            final members = (t['members'] as List?) ?? [];
+                            return members.any(
+                              (m) =>
+                                  m is Map &&
+                                  m['userId']?.toString() == currentUserId,
+                            );
+                          }).toList();
+                        }
+
+                        // 3. Filter Kategori (All, To Do, dsb)
                         if (_selectedFilter != 'All') {
                           displayTasks = displayTasks
                               .where((t) => t['status'] == _selectedFilter)
                               .toList();
                         }
 
-                        // 3. Filter Pencarian Teks
+                        // 4. Filter Pencarian Teks
                         if (_searchQuery.isNotEmpty) {
                           displayTasks = displayTasks
                               .where(
@@ -217,15 +291,19 @@ class _TasksTabState extends State<TasksTab> {
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
-    final bool isCompleted = task['isDone'] as bool;
-    final String priority = task['priority'] ?? 'Low';
+    final String taskId = task['id']?.toString() ?? '';
+    final bool isCompleted = task['isDone'] == true;
+    final String priority = task['priority']?.toString() ?? 'Low';
+    final String reviewStatus = task['reviewStatus']?.toString() ?? 'none';
+    final bool isLocked = !AppDataController.instance.canUserEditTask(taskId);
+    final List taskMembers = (task['members'] as List?) ?? [];
 
     // Cari nama board berdasarkan boardId
     final board = AppDataController.instance.boards.firstWhere(
       (b) => b['id'] == task['boardId'],
       orElse: () => {'title': 'Unknown Board'},
     );
-    final boardName = board['title'];
+    final boardName = board['title']?.toString() ?? 'Unknown Board';
 
     Color badgeBgColor;
     Color badgeTextColor;
@@ -244,9 +322,7 @@ class _TasksTabState extends State<TasksTab> {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => TaskDetailScreen(taskId: task['id']),
-          ),
+          MaterialPageRoute(builder: (_) => TaskDetailScreen(taskId: taskId)),
         );
       },
       child: Container(
@@ -255,7 +331,12 @@ class _TasksTabState extends State<TasksTab> {
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: AppRadius.roundedLg,
-          border: Border.all(color: AppColors.borderLight, width: 1.2),
+          border: Border.all(
+            color: isLocked && !isCompleted
+                ? AppColors.error.withOpacity(0.4)
+                : AppColors.borderLight,
+            width: 1.2,
+          ),
           boxShadow: const [AppShadows.card],
         ),
         child: Column(
@@ -266,7 +347,18 @@ class _TasksTabState extends State<TasksTab> {
               children: [
                 GestureDetector(
                   onTap: () {
-                    AppDataController.instance.toggleTaskCompletion(task['id']);
+                    if (!AppDataController.instance.canUserEditTask(taskId)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Tugas melewati tenggat waktu (Terkunci). Hubungi Manager untuk perpanjangan waktu.',
+                          ),
+                          backgroundColor: AppColors.error,
+                        ),
+                      );
+                      return;
+                    }
+                    AppDataController.instance.toggleTaskCompletion(taskId);
                   },
                   child: Container(
                     width: 20,
@@ -275,18 +367,26 @@ class _TasksTabState extends State<TasksTab> {
                     decoration: BoxDecoration(
                       color: isCompleted
                           ? AppColors.primary
-                          : Colors.transparent,
+                          : (isLocked
+                                ? AppColors.error.withOpacity(0.08)
+                                : Colors.transparent),
                       borderRadius: AppRadius.roundedXs,
                       border: Border.all(
                         color: isCompleted
                             ? AppColors.primary
-                            : AppColors.border,
+                            : (isLocked ? AppColors.error : AppColors.border),
                         width: 1.5,
                       ),
                     ),
                     child: isCompleted
                         ? const Icon(Icons.check, size: 14, color: Colors.white)
-                        : null,
+                        : (isLocked
+                              ? const Icon(
+                                  Icons.lock_rounded,
+                                  size: 12,
+                                  color: AppColors.error,
+                                )
+                              : null),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -295,7 +395,7 @@ class _TasksTabState extends State<TasksTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        task['title'] as String,
+                        task['title']?.toString() ?? '',
                         style: AppTextStyles.cardTitle.copyWith(
                           fontSize: 13,
                           decoration: isCompleted
@@ -341,31 +441,104 @@ class _TasksTabState extends State<TasksTab> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.calendar_today_rounded,
-                        size: 13,
-                        color: AppColors.textMuted,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        task['date'] ?? 'No Date',
-                        style: AppTextStyles.cardSubtitle.copyWith(
-                          fontSize: 11,
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.calendar_today_rounded,
+                              size: 13,
+                              color: isLocked && !isCompleted
+                                  ? AppColors.error
+                                  : AppColors.textMuted,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              task['date']?.toString() ?? 'No Date',
+                              style: AppTextStyles.cardSubtitle.copyWith(
+                                fontSize: 11,
+                                color: isLocked && !isCompleted
+                                    ? AppColors.error
+                                    : null,
+                                fontWeight: isLocked && !isCompleted
+                                    ? FontWeight.w600
+                                    : null,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                  CircleAvatar(
-                    radius: 11,
-                    backgroundColor: AppColors.primarySurface,
-                    child: const Icon(
-                      Icons.person_rounded,
-                      size: 13,
-                      color: AppColors.primary,
+
+                        // Badge Status Validasi Manager
+                        if (reviewStatus != 'none')
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: reviewStatus == 'approved'
+                                  ? AppColors.success.withOpacity(0.15)
+                                  : reviewStatus == 'revision'
+                                  ? AppColors.error.withOpacity(0.15)
+                                  : AppColors.warning.withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              reviewStatus == 'approved'
+                                  ? 'Valid'
+                                  : reviewStatus == 'revision'
+                                  ? 'Perlu Revisi'
+                                  : 'Menunggu Validasi',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: reviewStatus == 'approved'
+                                    ? AppColors.success
+                                    : reviewStatus == 'revision'
+                                    ? AppColors.error
+                                    : AppColors.warning,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  if (taskMembers.isNotEmpty)
+                    CircleAvatar(
+                      radius: 11,
+                      backgroundColor: Color(
+                        taskMembers.first['color'] is int
+                            ? taskMembers.first['color'] as int
+                            : 0xFF00A896,
+                      ),
+                      child: Text(
+                        (taskMembers.first['name']?.toString() ?? 'U')
+                            .characters
+                            .first
+                            .toUpperCase(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    )
+                  else
+                    CircleAvatar(
+                      radius: 11,
+                      backgroundColor: AppColors.primarySurface,
+                      child: const Icon(
+                        Icons.person_rounded,
+                        size: 13,
+                        color: AppColors.primary,
+                      ),
+                    ),
                 ],
               ),
             ),

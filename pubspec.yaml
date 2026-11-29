@@ -1,4 +1,4 @@
-name: timkerja
+name: TimKerja
 description: "Aplikasi manajemen tugas dan kolaborasi tim berbasis Kanban."
 
 # Mencegah package dipublikasikan secara tidak sengaja ke pub.dev (khusus proyek privat)

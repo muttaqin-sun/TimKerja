@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../../data/app_data.dart';
+import '../../../../main.dart';
 import '../../../../theme/app_theme.dart';
-import '../../board_screen.dart'; // Digunakan untuk navigasi jika dibutuhkan
 
 class GeneralTab extends StatefulWidget {
   final String boardId;
@@ -15,13 +15,133 @@ class GeneralTab extends StatefulWidget {
 }
 
 class _GeneralTabState extends State<GeneralTab> {
-  // Fungsi memunculkan Dialog Visibilitas dengan latar belakang agak gelap
+  final Map<String, String> _accessPermissions = {
+    'create_card': 'Semua anggota',
+    'edit_card': 'Semua anggota',
+    'delete_card': 'Hanya admin & pengelola',
+    'invite_member': 'Hanya admin & pengelola',
+  };
+
+  bool _isProcessing = false;
+
+  Future<void> _updateBoardField(
+    Map<String, dynamic> dbPayload, {
+    String? title,
+    String? desc,
+    String? privacy,
+  }) async {
+    setState(() => _isProcessing = true);
+    try {
+      await supabase.from('boards').update(dbPayload).eq('id', widget.boardId);
+
+      AppDataController.instance.updateBoardDetails(
+        widget.boardId,
+        title: title,
+        desc: desc,
+        privacy: privacy,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Perubahan board berhasil disimpan'),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal menyimpan perubahan: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  void _showEditBoardInfoDialog(String currentTitle, String currentDesc) {
+    if (!widget.isManager) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Hanya Pembuat Board yang dapat mengubah informasi board.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final titleCtrl = TextEditingController(text: currentTitle);
+    final descCtrl = TextEditingController(text: currentDesc);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedLg),
+        title: Text(
+          'Edit Informasi Board',
+          style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              style: AppTextStyles.inputText,
+              decoration: const InputDecoration(
+                labelText: 'Nama Board',
+                hintText: 'Masukkan nama board...',
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: descCtrl,
+              maxLines: 3,
+              style: AppTextStyles.inputText,
+              decoration: const InputDecoration(
+                labelText: 'Deskripsi',
+                hintText: 'Deskripsi singkat tujuan board...',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final newTitle = titleCtrl.text.trim();
+              final newDesc = descCtrl.text.trim();
+              if (newTitle.isEmpty) return;
+              Navigator.pop(ctx);
+              await _updateBoardField(
+                {'title': newTitle, 'description': newDesc},
+                title: newTitle,
+                desc: newDesc,
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showVisibilityDialog(String currentPrivacy) {
     showDialog(
       context: context,
-      barrierColor: Colors.black.withOpacity(
-        0.55,
-      ), // Latar belakang lebih gelap
+      barrierColor: Colors.black.withOpacity(0.55),
       builder: (BuildContext context) {
         return Dialog(
           backgroundColor: AppColors.surface,
@@ -44,7 +164,7 @@ class _GeneralTabState extends State<GeneralTab> {
                   value: 'Private',
                   currentValue: currentPrivacy,
                 ),
-                const Divider(height: 1),
+                Divider(height: 1, color: AppColors.borderLight),
                 _buildPrivacyOption(
                   title: 'Workspace',
                   description: 'Semua anggota tim yang berada di workspace ini dapat menemukan dan bergabung ke board.',
@@ -52,7 +172,7 @@ class _GeneralTabState extends State<GeneralTab> {
                   value: 'Workspace',
                   currentValue: currentPrivacy,
                 ),
-                const Divider(height: 1),
+                Divider(height: 1, color: AppColors.borderLight),
                 _buildPrivacyOption(
                   title: 'Public',
                   description: 'Siapa saja di internet yang memiliki tautan dapat melihat board ini (Read-only).',
@@ -91,8 +211,9 @@ class _GeneralTabState extends State<GeneralTab> {
   }) {
     final isSelected = currentValue == value;
     return InkWell(
-      onTap: () {
+      onTap: () async {
         if (!widget.isManager) {
+          Navigator.pop(context);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Hanya Pembuat Board yang dapat mengubah privasi.'),
@@ -100,12 +221,8 @@ class _GeneralTabState extends State<GeneralTab> {
           );
           return;
         }
-        // Update privasi board melalui state controller global
-        AppDataController.instance.updateBoardDetails(
-          widget.boardId,
-          privacy: value,
-        );
         Navigator.pop(context);
+        await _updateBoardField({'privacy': value}, privacy: value);
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12.0),
@@ -157,22 +274,221 @@ class _GeneralTabState extends State<GeneralTab> {
     );
   }
 
-  void _showDummyToast(String featureName) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Pengaturan $featureName belum tersedia (Dummy).'),
-        duration: const Duration(seconds: 1),
+  void _showPermissionDialog(String key, String title) {
+    if (!widget.isManager) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$title diatur ke: ${_accessPermissions[key]} (Hanya Pembuat Board yang dapat mengubah).',
+          ),
+        ),
+      );
+      return;
+    }
+
+    const options = ['Semua anggota', 'Hanya admin & pengelola'];
+    final current = _accessPermissions[key] ?? options[0];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedLg),
+        title: Text(
+          title,
+          style: AppTextStyles.screenTitle.copyWith(fontSize: 17),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: options.map((opt) {
+            final selected = opt == current;
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                selected
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                color: selected ? AppColors.primary : AppColors.textMuted,
+              ),
+              title: Text(
+                opt,
+                style: AppTextStyles.cardTitle.copyWith(
+                  fontSize: 14,
+                  color: selected ? AppColors.primary : AppColors.textPrimary,
+                ),
+              ),
+              onTap: () {
+                setState(() {
+                  _accessPermissions[key] = opt;
+                });
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('$title diperbarui ke "$opt"'),
+                    backgroundColor: AppColors.primary,
+                  ),
+                );
+              },
+            );
+          }).toList(),
+        ),
       ),
     );
+  }
+
+  Future<void> _duplicateBoard(Map<String, dynamic> board) async {
+    if (!widget.isManager) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Hanya Pembuat Board yang dapat menduplikasi board.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      final userId =
+          AppDataController.instance.currentUserProfile['id']?.toString() ?? '';
+      final newTitle = '${board['title'] ?? 'Board'} (Salinan)';
+      final newCode =
+          'BRD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+
+      final inserted = await supabase
+          .from('boards')
+          .insert({
+            'title': newTitle,
+            'description': board['desc'] ?? '',
+            'color': board['color'] ?? 0xFF004D40,
+            'privacy': board['privacy'] ?? 'Private',
+            'code': newCode,
+            'created_by': userId,
+          })
+          .select()
+          .single();
+
+      final newBoardId = inserted['id'].toString();
+
+      if (userId.isNotEmpty) {
+        await supabase.from('board_members').insert({
+          'board_id': newBoardId,
+          'user_id': userId,
+          'role': 'Manager',
+        });
+      }
+
+      final List<String> lists = List<String>.from(board['lists'] ?? []);
+      for (int i = 0; i < lists.length; i++) {
+        await supabase.from('board_lists').insert({
+          'board_id': newBoardId,
+          'title': lists[i],
+          'position': i,
+        });
+      }
+
+      if (userId.isNotEmpty) {
+        await AppDataController.instance.loadUserBoards(userId);
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Board "$newTitle" berhasil diduplikasi'),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal menduplikasi board: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _archiveOrLeaveBoard(Map<String, dynamic> board) async {
+    final userId =
+        AppDataController.instance.currentUserProfile['id']?.toString() ?? '';
+    final String boardTitle = board['title']?.toString() ?? 'Board';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedLg),
+        title: Text(
+          widget.isManager ? 'Arsipkan Board?' : 'Keluar dari Board?',
+          style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+        ),
+        content: Text(
+          widget.isManager
+              ? 'Board "$boardTitle" akan ditandai sebagai arsip.'
+              : 'Anda akan keluar dari board "$boardTitle" dan tidak lagi menerima notifikasi darinya.',
+          style: AppTextStyles.cardSubtitle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: Text(widget.isManager ? 'Arsipkan' : 'Keluar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _isProcessing = true);
+    try {
+      if (widget.isManager) {
+        final archivedTitle = boardTitle.startsWith('[Arsip]')
+            ? boardTitle
+            : '[Arsip] $boardTitle';
+        await _updateBoardField(
+          {'title': archivedTitle, 'privacy': 'Private'},
+          title: archivedTitle,
+          privacy: 'Private',
+        );
+      } else if (userId.isNotEmpty) {
+        await supabase
+            .from('board_members')
+            .delete()
+            .eq('board_id', widget.boardId)
+            .eq('user_id', userId);
+        await AppDataController.instance.loadUserBoards(userId);
+        if (mounted) {
+          Navigator.pop(context);
+          Navigator.pop(context);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: AppDataController.instance,
+      listenable: Listenable.merge([
+        AppDataController.instance,
+        AppThemeController.instance,
+      ]),
       builder: (context, _) {
         final board = AppDataController.instance.boards.firstWhere(
-          (b) => b['id'] == widget.boardId,
+          (b) => b['id'].toString() == widget.boardId,
           orElse: () => {
             'title': 'Board Tidak Ditemukan',
             'desc': '',
@@ -185,251 +501,295 @@ class _GeneralTabState extends State<GeneralTab> {
             ? board['desc']
             : 'Board untuk mengelola tugas dan kegiatan.';
         final String privacy = board['privacy'] ?? 'Private';
+        final int memberCount = (board['members'] as List?)?.length ?? 0;
 
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          physics: const BouncingScrollPhysics(),
+        return Stack(
           children: [
-            // 1. INFORMASI BOARD
-            _buildSectionHeader('Informasi Board'),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: AppRadius.roundedLg,
-                border: Border.all(color: AppColors.borderLight, width: 1.2),
-                boxShadow: const [AppShadows.card],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: AppColors.primarySurface,
-                      borderRadius: AppRadius.roundedMd,
-                    ),
-                    child: const Center(
-                      child: Icon(
-                        Icons.school_rounded, // Ikon representasi gambar wisuda
-                        color: AppColors.primary,
-                        size: 32,
-                      ),
-                    ),
+            ListView(
+              padding: const EdgeInsets.all(20),
+              physics: const BouncingScrollPhysics(),
+              children: [
+                // 1. INFORMASI BOARD
+                _buildSectionHeader('Informasi Board'),
+                const SizedBox(height: 12),
+                InkWell(
+                  onTap: () => _showEditBoardInfoDialog(
+                    title,
+                    board['desc']?.toString() ?? '',
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  borderRadius: AppRadius.roundedLg,
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: AppRadius.roundedLg,
+                      border: Border.all(
+                        color: AppColors.borderLight,
+                        width: 1.2,
+                      ),
+                      boxShadow: const [AppShadows.card],
+                    ),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                title,
-                                style: AppTextStyles.cardTitle.copyWith(
-                                  fontSize: 15,
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withOpacity(0.14),
+                            borderRadius: AppRadius.roundedMd,
+                          ),
+                          child: const Center(
+                            child: Icon(
+                              Icons.dashboard_customize_rounded,
+                              color: AppColors.primary,
+                              size: 32,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      title,
+                                      style: AppTextStyles.cardTitle.copyWith(
+                                        fontSize: 15,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withOpacity(
+                                        0.14,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      privacy,
+                                      style: AppTextStyles.cardSubtitle
+                                          .copyWith(
+                                            color: AppColors.primary,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                desc,
+                                style: AppTextStyles.cardSubtitle.copyWith(
+                                  fontSize: 11,
+                                  height: 1.4,
                                 ),
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.primarySurface,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                'Akademik',
-                                style: AppTextStyles.cardSubtitle.copyWith(
-                                  color: AppColors.primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          desc,
-                          style: AppTextStyles.cardSubtitle.copyWith(
-                            fontSize: 11,
-                            height: 1.4,
+                            ],
                           ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Icon(
+                          widget.isManager
+                              ? Icons.edit_outlined
+                              : Icons.chevron_right_rounded,
+                          color: AppColors.textMuted,
+                          size: 20,
                         ),
                       ],
                     ),
                   ),
-                  Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 24),
-
-            // 2. PENGATURAN AKSES
-            _buildSectionHeader(
-              'Pengaturan Akses',
-              trailingIcon: Icons.lock_rounded,
-            ),
-            const SizedBox(height: 12),
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: AppRadius.roundedLg,
-                border: Border.all(color: AppColors.borderLight, width: 1.2),
-                boxShadow: const [AppShadows.card],
-              ),
-              child: Column(
-                children: [
-                  // Visibilitas (Aktif)
-                  _buildAccessItem(
-                    icon: Icons.visibility_outlined,
-                    title: 'Visibilitas Board',
-                    subtitle: privacy == 'Private'
-                        ? 'Hanya anggota yang diundang'
-                        : privacy == 'Workspace'
-                        ? 'Seluruh anggota organisasi'
-                        : 'Publik (Siapa saja memiliki tautan)',
-                    onTap: () => _showVisibilityDialog(privacy),
-                  ),
-                  Divider(height: 1, color: AppColors.borderLight),
-                  // Dummy 1
-                  _buildAccessItem(
-                    icon: Icons.add_circle_outline_rounded,
-                    title: 'Izin Membuat Card',
-                    subtitle: 'Semua anggota',
-                    onTap: () => _showDummyToast('Izin Membuat Card'),
-                  ),
-                  Divider(height: 1, color: AppColors.borderLight),
-                  // Dummy 2
-                  _buildAccessItem(
-                    icon: Icons.edit_outlined,
-                    title: 'Izin Mengedit Card',
-                    subtitle: 'Semua anggota',
-                    onTap: () => _showDummyToast('Izin Mengedit Card'),
-                  ),
-                  Divider(height: 1, color: AppColors.borderLight),
-                  // Dummy 3
-                  _buildAccessItem(
-                    icon: Icons.delete_outline_rounded,
-                    title: 'Izin Menghapus Card',
-                    subtitle: 'Hanya admin & pengelola',
-                    onTap: () => _showDummyToast('Izin Menghapus Card'),
-                  ),
-                  Divider(height: 1, color: AppColors.borderLight),
-                  // Dummy 4
-                  _buildAccessItem(
-                    icon: Icons.person_add_alt_1_outlined,
-                    title: 'Izin Mengundang Anggota',
-                    subtitle: 'Hanya admin & pengelola',
-                    onTap: () => _showDummyToast('Izin Mengundang Anggota'),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 24),
-
-            // 3. PENGELOLAAN BOARD
-            _buildSectionHeader('Pengelolaan Board'),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildManagementButton(
-                    icon: Icons.archive_outlined,
-                    label: 'Arsipkan\nBoard',
-                    color: AppColors.primary,
-                    bgColor: AppColors.primarySurface,
-                    onTap: () => _showDummyToast('Arsipkan Board'),
-                  ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildManagementButton(
-                    icon: Icons.content_copy_rounded,
-                    label: 'Duplikat\nBoard',
-                    color: AppColors.primary,
-                    bgColor: AppColors.primarySurface,
-                    onTap: () => _showDummyToast('Duplikat Board'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildManagementButton(
-                    icon: Icons.delete_outline_rounded,
-                    label: 'Hapus\nBoard',
-                    color: AppColors.error,
-                    bgColor: AppColors.priorityHighBg, // Latar merah pudar
-                    onTap: widget.isManager
-                        ? () => _showDeleteBoardDialog(context, board)
-                        : () => ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Hanya Pembuat Board yang dapat menghapus.',
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-              ],
-            ),
 
-            const SizedBox(height: 16),
-            // Footer Info Aktivitas
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.calendar_today_rounded,
-                  size: 12,
-                  color: AppColors.textMuted,
+                const SizedBox(height: 24),
+
+                // 2. PENGATURAN AKSES
+                _buildSectionHeader(
+                  'Pengaturan Akses',
+                  trailingIcon: Icons.lock_rounded,
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  'Dibuat pada 12 Okt 2025',
-                  style: AppTextStyles.cardSubtitle.copyWith(fontSize: 10),
-                ),
-                const SizedBox(width: 12),
+                const SizedBox(height: 12),
                 Container(
-                  width: 4,
-                  height: 4,
                   decoration: BoxDecoration(
-                    color: AppColors.border,
-                    shape: BoxShape.circle,
+                    color: AppColors.surface,
+                    borderRadius: AppRadius.roundedLg,
+                    border: Border.all(
+                      color: AppColors.borderLight,
+                      width: 1.2,
+                    ),
+                    boxShadow: const [AppShadows.card],
+                  ),
+                  child: Column(
+                    children: [
+                      _buildAccessItem(
+                        icon: Icons.visibility_outlined,
+                        title: 'Visibilitas Board',
+                        subtitle: privacy == 'Private'
+                            ? 'Hanya anggota yang diundang'
+                            : privacy == 'Workspace'
+                            ? 'Seluruh anggota organisasi'
+                            : 'Publik (Siapa saja memiliki tautan)',
+                        onTap: () => _showVisibilityDialog(privacy),
+                      ),
+                      Divider(height: 1, color: AppColors.borderLight),
+                      _buildAccessItem(
+                        icon: Icons.add_circle_outline_rounded,
+                        title: 'Izin Membuat Card',
+                        subtitle: _accessPermissions['create_card']!,
+                        onTap: () => _showPermissionDialog(
+                          'create_card',
+                          'Izin Membuat Card',
+                        ),
+                      ),
+                      Divider(height: 1, color: AppColors.borderLight),
+                      _buildAccessItem(
+                        icon: Icons.edit_outlined,
+                        title: 'Izin Mengedit Card',
+                        subtitle: _accessPermissions['edit_card']!,
+                        onTap: () => _showPermissionDialog(
+                          'edit_card',
+                          'Izin Mengedit Card',
+                        ),
+                      ),
+                      Divider(height: 1, color: AppColors.borderLight),
+                      _buildAccessItem(
+                        icon: Icons.delete_outline_rounded,
+                        title: 'Izin Menghapus Card',
+                        subtitle: _accessPermissions['delete_card']!,
+                        onTap: () => _showPermissionDialog(
+                          'delete_card',
+                          'Izin Menghapus Card',
+                        ),
+                      ),
+                      Divider(height: 1, color: AppColors.borderLight),
+                      _buildAccessItem(
+                        icon: Icons.person_add_alt_1_outlined,
+                        title: 'Izin Mengundang Anggota',
+                        subtitle: _accessPermissions['invite_member']!,
+                        onTap: () => _showPermissionDialog(
+                          'invite_member',
+                          'Izin Mengundang Anggota',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                Icon(
-                  Icons.access_time_rounded,
-                  size: 12,
-                  color: AppColors.textMuted,
+
+                const SizedBox(height: 24),
+
+                // 3. PENGELOLAAN BOARD
+                _buildSectionHeader('Pengelolaan Board'),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildManagementButton(
+                        icon: widget.isManager
+                            ? Icons.archive_outlined
+                            : Icons.logout_rounded,
+                        label: widget.isManager
+                            ? 'Arsipkan\nBoard'
+                            : 'Keluar\nBoard',
+                        color: AppColors.primary,
+                        bgColor: AppColors.primary.withOpacity(0.14),
+                        onTap: () => _archiveOrLeaveBoard(board),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildManagementButton(
+                        icon: Icons.content_copy_rounded,
+                        label: 'Duplikat\nBoard',
+                        color: AppColors.primary,
+                        bgColor: AppColors.primary.withOpacity(0.14),
+                        onTap: () => _duplicateBoard(board),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildManagementButton(
+                        icon: Icons.delete_outline_rounded,
+                        label: 'Hapus\nBoard',
+                        color: AppColors.error,
+                        bgColor: AppColors.error.withOpacity(0.14),
+                        onTap: widget.isManager
+                            ? () => _showDeleteBoardDialog(context, board)
+                            : () => ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Hanya Pembuat Board yang dapat menghapus.',
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  'Aktivitas terakhir: 2 jam lalu',
-                  style: AppTextStyles.cardSubtitle.copyWith(fontSize: 10),
+
+                const SizedBox(height: 16),
+                // Footer Info Board Dinamis
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.vpn_key_outlined,
+                      size: 12,
+                      color: AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Kode: ${board['code'] ?? '-'}',
+                      style: AppTextStyles.cardSubtitle.copyWith(fontSize: 10),
+                    ),
+                    const SizedBox(width: 12),
+                    Container(
+                      width: 4,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.border,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Icon(
+                      Icons.groups_outlined,
+                      size: 12,
+                      color: AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '$memberCount Anggota Aktif',
+                      style: AppTextStyles.cardSubtitle.copyWith(fontSize: 10),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 24),
               ],
             ),
-            const SizedBox(height: 24),
+            if (_isProcessing)
+              Container(
+                color: Colors.black26,
+                child: const Center(
+                  child: CircularProgressIndicator(color: AppColors.primary),
+                ),
+              ),
           ],
         );
       },
     );
   }
 
-  // Widget Pembantu: Judul Seksi (Dengan garis aksen kiri & opsional ikon kanan)
   Widget _buildSectionHeader(String title, {IconData? trailingIcon}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -464,7 +824,6 @@ class _GeneralTabState extends State<GeneralTab> {
     );
   }
 
-  // Widget Pembantu: Item Akses (Baris menu di dalam pengaturan akses)
   Widget _buildAccessItem({
     required IconData icon,
     required String title,
@@ -480,7 +839,7 @@ class _GeneralTabState extends State<GeneralTab> {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: AppColors.primarySurface,
+                color: AppColors.primary.withOpacity(0.14),
                 shape: BoxShape.circle,
               ),
               child: Icon(icon, color: AppColors.primary, size: 20),
@@ -513,7 +872,6 @@ class _GeneralTabState extends State<GeneralTab> {
     );
   }
 
-  // Widget Pembantu: Tombol kotak untuk bagian Pengelolaan
   Widget _buildManagementButton({
     required IconData icon,
     required String label,
@@ -557,7 +915,6 @@ class _GeneralTabState extends State<GeneralTab> {
     );
   }
 
-  // Dialog asli fungsi penghapusan board permanen
   void _showDeleteBoardDialog(
     BuildContext context,
     Map<String, dynamic> board,
@@ -581,32 +938,34 @@ class _GeneralTabState extends State<GeneralTab> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
           ),
           ElevatedButton(
             onPressed: () async {
-              Navigator.pop(ctx); // Tutup dialog konfirmasi
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Menghapus board...')),
-              );
-              final success = await AppDataController.instance.deleteBoard(widget.boardId);
-              if (!context.mounted) return;
-              if (success) {
-                Navigator.pop(context); // Keluar dari layar setting
-                Navigator.pop(context); // Keluar dari layar board ke home
+              Navigator.pop(ctx);
+              setState(() => _isProcessing = true);
+              try {
+                await supabase.from('boards').delete().eq('id', widget.boardId);
+                AppDataController.instance.deleteBoard(widget.boardId);
+                if (!context.mounted) return;
+                Navigator.pop(context);
+                Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Board berhasil dihapus permanen'),
                     backgroundColor: AppColors.primary,
                   ),
                 );
-              } else {
+              } catch (e) {
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Gagal menghapus board. Anda mungkin bukan pemilik board ini.'),
+                  SnackBar(
+                    content: Text('Gagal menghapus board: $e'),
                     backgroundColor: AppColors.error,
                   ),
                 );
+              } finally {
+                if (mounted) setState(() => _isProcessing = false);
               }
             },
             style: ElevatedButton.styleFrom(

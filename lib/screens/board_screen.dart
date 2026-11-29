@@ -1362,36 +1362,31 @@ class _BoardScreenState extends State<BoardScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  // Avatar Anggota Dinamis
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      // Avatar Anggota Dinamis
-                      Row(
-                        children: members.take(3).map((m) {
-                          return _buildMiniAvatar(Color(m['color']));
-                        }).toList(),
-                      ),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.calendar_today_rounded,
-                            size: 12,
-                            color: coverSize == 'full'
-                                ? Colors.white70
-                                : AppColors.textMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            task['date'] ?? 'No Date',
+                      ...members.take(3).map((m) {
+                        final memberMap = m is Map ? m : <String, dynamic>{};
+                        final int colorVal = memberMap['color'] is int
+                            ? memberMap['color'] as int
+                            : 0xFF00A896;
+                        final String name = memberMap['name']?.toString() ?? '';
+                        return _buildMiniAvatar(Color(colorVal), name);
+                      }),
+                      if (members.length > 3)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 2),
+                          child: Text(
+                            '+${members.length - 3}',
                             style: AppTextStyles.cardSubtitle.copyWith(
-                              fontSize: 11,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
                               color: coverSize == 'full'
                                   ? Colors.white
-                                  : AppColors.textMuted,
+                                  : AppColors.textSecondary,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
                     ],
                   ),
                 ],
@@ -1469,16 +1464,32 @@ class _BoardScreenState extends State<BoardScreen> {
     );
   }
 
-  Widget _buildMiniAvatar(Color color) {
+  Widget _buildMiniAvatar(Color color, [String name = '']) {
+    final String initial = name.trim().isNotEmpty
+        ? name.trim()[0].toUpperCase()
+        : '';
+
     return Container(
-      width: 20,
-      height: 20,
+      width: 22,
+      height: 22,
       margin: const EdgeInsets.only(right: 4),
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: color.withOpacity(0.2),
+        color: color,
+        border: Border.all(color: AppColors.surface, width: 1.5),
       ),
-      child: Icon(Icons.person_rounded, size: 12, color: color),
+      child: Center(
+        child: initial.isNotEmpty
+            ? Text(
+                initial,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                ),
+              )
+            : const Icon(Icons.person_rounded, size: 12, color: Colors.white),
+      ),
     );
   }
 }
