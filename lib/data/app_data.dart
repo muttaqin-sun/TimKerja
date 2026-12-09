@@ -1,3 +1,5 @@
+import 'dart:core' show Future;
+
 import 'package:flutter/material.dart';
 
 import '../main.dart';
@@ -11,6 +13,7 @@ import '../widgets/mention_suggestion_box.dart';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'dart:core';
 import 'dart:io';
 import 'dart:async';
 
@@ -38,8 +41,60 @@ class AppDataController extends ChangeNotifier {
   };
 
   // 2. TAMBAHKAN FUNGSI UNTUK FETCH PROFIL DARI SUPABASE
-  Future<void> loadUserProfile(String userId) async {
-    final profileData = await ProfileService.getProfile(userId);
+  // 2. TAMBAHKAN FUNGSI UNTUK FETCH / AUTO-CREATE PROFIL DARI SUPABASE
+  Future<void> loadUserProfile(String userId, {String? preferredRole}) async {
+    var profileData = await ProfileService.getProfile(userId);
+    final authUser = supabase.auth.currentUser;
+
+    // Jika user baru daftar lewat Google & belum punya baris di tabel profiles
+    if (profileData == null && authUser != null) {
+      final meta = authUser.userMetadata ?? {};
+      final String fullName =
+          (meta['full_name'] ??
+                  meta['name'] ??
+                  authUser.email?.split('@').first ??
+                  'Pengguna Baru')
+              .toString();
+      final String email = authUser.email ?? '';
+      final String? avatarUrl = (meta['avatar_url'] ?? meta['picture'])
+          ?.toString();
+
+      final newProfile = <String, dynamic>{
+        'id': userId,
+        'name': fullName,
+        'email': email,
+        'role': preferredRole ?? 'Anggota',
+        'avatar_color': 0xFF0F766E,
+        if (avatarUrl != null && avatarUrl.isNotEmpty) 'avatar_url': avatarUrl,
+      };
+
+      try {
+        await supabase.from('profiles').upsert(newProfile);
+        profileData = await ProfileService.getProfile(userId) ?? newProfile;
+      } catch (e) {
+        print('ERROR auto-create profile Google: $e');
+        profileData = newProfile;
+      }
+    } else if (profileData != null &&
+        preferredRole != null &&
+        authUser != null) {
+      // Jika user baru saja dibuat (< 2 menit) lewat trigger DB dan memilih role di SignUpScreen
+      final createdAt = DateTime.tryParse(authUser.createdAt);
+      final isBrandNew =
+          createdAt != null &&
+          DateTime.now().toUtc().difference(createdAt.toUtc()).inMinutes < 2;
+      if (isBrandNew && profileData['role'] != preferredRole) {
+        try {
+          await supabase
+              .from('profiles')
+              .update({'role': preferredRole})
+              .eq('id', userId);
+          profileData['role'] = preferredRole;
+        } catch (e) {
+          print('ERROR update preferredRole: $e');
+        }
+      }
+    }
 
     if (profileData != null) {
       currentUserProfile = {
@@ -94,42 +149,65 @@ class AppDataController extends ChangeNotifier {
       role: currentUserRole,
     );
 
-    boards = fetched.map((b) {
-      // Normalisasi format board agar kompatibel dengan UI Timkerja yang sudah ada
-      final List rawLists = b['board_lists'] as List? ?? [];
-      rawLists.sort(
-        (a, b) => (a['position'] ?? 0).compareTo(b['position'] ?? 0),
-      );
-      final List<String> listTitles = rawLists
-          .map((l) => l['title'].toString())
-          .toList();
+    boards = fetched
+        .map((b) {
+          // Normalisasi format board agar kompatibel dengan UI Timkerja yang sudah ada
+          final List rawLists = b['board_lists'] as List? ?? [];
+          rawLists.sort(
+            (a, b) => (a['position'] ?? 0).compareTo(b['position'] ?? 0),
+          );
+          final List<String> listTitles = rawLists
+              .map((l) => l['title'].toString())
+              .toList();
 
-      final List rawMembers = b['board_members'] as List? ?? [];
-      final List<Map<String, dynamic>> memberMaps = rawMembers.map((m) {
-        final prof = m['profiles'] as Map? ?? {};
-        return {
-          'userId': m['user_id'],
-          'name': prof['name'] ?? 'Member',
-          'color': prof['avatar_color'] ?? 0xFF0F766E,
-          'role': m['role'] ?? 'Member',
-        };
-      }).toList();
+          final List rawMembers = b['board_members'] as List? ?? [];
+          final List<Map<String, dynamic>> approvedMembers = [];
+          final List<Map<String, dynamic>> pendingMembers = [];
 
-      return {
-        'id': b['id'].toString(),
-        'title': b['title'] ?? 'Untitled Board',
-        'desc': b['description'] ?? '',
-        'color': b['color'] ?? 0xFF004D40,
-        'privacy': b['privacy'] ?? 'Private',
-        'code': b['code'] ?? '',
-        'created_by': b['created_by']?.toString(),
-        'lists': listTitles,
-        'lockedLists': [],
-        'members': memberMaps,
-        'polls': [],
-        'files': [],
-      };
-    }).toList();
+          for (final m in rawMembers) {
+            final prof = m['profiles'] as Map? ?? {};
+            final status = m['status']?.toString() ?? 'approved';
+            final memberData = {
+              'userId': m['user_id'],
+              'name': prof['name'] ?? 'Member',
+              'email': prof['email'] ?? '',
+              'color': prof['avatar_color'] ?? 0xFF0F766E,
+              'role': m['role'] ?? 'Member',
+              'status': status,
+            };
+            if (status == 'pending') {
+              pendingMembers.add(memberData);
+            } else {
+              approvedMembers.add(memberData);
+            }
+          }
+
+          return {
+            'id': b['id'].toString(),
+            'title': b['title'] ?? 'Untitled Board',
+            'desc': b['description'] ?? '',
+            'color': b['color'] ?? 0xFF004D40,
+            'privacy': b['privacy'] ?? 'Private',
+            'coverUrl': b['cover_url']?.toString() ?? '',
+            'code': b['code'] ?? '',
+            'created_by': b['created_by']?.toString(),
+            'lists': listTitles,
+            'lockedLists': [],
+            'members': approvedMembers,
+            'pendingMembers': pendingMembers,
+            'polls': [],
+            'files': [],
+          };
+        })
+        .where((b) {
+          // Pastikan board hanya tampil jika user adalah pembuatnya atau sudah di-approve
+          final isCreator = b['created_by']?.toString() == userId;
+          final isApproved = (b['members'] as List).any(
+            (m) => m['userId']?.toString() == userId,
+          );
+          return isCreator || isApproved;
+        })
+        .toList();
 
     final boardIds = boards
         .map((b) => b['id']?.toString() ?? '')
@@ -593,6 +671,26 @@ class AppDataController extends ChangeNotifier {
     final rawList = await NotificationService.fetchUserNotifications(userId);
     notifications = rawList.map(_normalizeNotifMap).toList();
     notifyListeners();
+  }
+
+  Future<void> createNotificationForUser({
+    required String targetUserId,
+    required String title,
+    required String subtitle,
+    required String type,
+    String priority = 'Medium',
+    String? boardId,
+    String? referenceId,
+  }) async {
+    await NotificationService.sendNotification(
+      targetUserId: targetUserId,
+      title: title,
+      subtitle: subtitle,
+      type: type,
+      priority: priority,
+      boardId: boardId,
+      referenceId: referenceId,
+    );
   }
 
   Future<void> initNotificationsRealtime() async {
@@ -1240,6 +1338,7 @@ class AppDataController extends ChangeNotifier {
     dynamic color,
     String privacy, {
     List? initialLists,
+    String? coverUrl,
   }) async {
     final userId = currentUserProfile['id'];
     if (userId == null || userId.toString().isEmpty) return false;
@@ -1254,6 +1353,7 @@ class AppDataController extends ChangeNotifier {
       color: colorVal,
       privacy: privacy,
       userId: userId.toString(),
+      coverUrl: coverUrl,
     );
 
     if (newBoard != null) {
@@ -1264,23 +1364,118 @@ class AppDataController extends ChangeNotifier {
     return false;
   }
 
+  /// Mengecek apakah user aktif adalah Owner/Manager di board spesifik ini
+  bool canManageBoard(String boardId) {
+    final myId = currentUserProfile['id']?.toString() ?? '';
+    if (myId.isEmpty) return false;
+
+    final board = boards.firstWhere(
+      (b) => b['id']?.toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (board.isEmpty) return false;
+
+    if (board['created_by']?.toString() == myId) return true;
+
+    final members = (board['members'] as List?) ?? [];
+    return members.any(
+      (m) =>
+          m['userId']?.toString() == myId &&
+          (m['role'] == 'Owner' || m['role'] == 'Manager'),
+    );
+  }
+
+  /// Bergabung menggunakan kode (Workspace = langsung masuk, Private = pending approval Owner)
   Future<Map<String, dynamic>> joinBoardByCode(String code) async {
-    final userId = currentUserProfile['id'];
-    if (userId == null || userId.toString().isEmpty) {
-      return {'success': false, 'message': 'User belum login.'};
+    final userId = currentUserProfile['id']?.toString() ?? '';
+    final userName = currentUserProfile['name']?.toString() ?? 'Pengguna';
+    if (userId.isEmpty) {
+      return {'success': false, 'message': 'Sesi pengguna tidak ditemukan.'};
     }
 
-    final res = await BoardService.joinBoardByCode(
-      code: code,
-      userId: userId.toString(),
-    );
+    final res = await BoardService.joinBoardByCode(code: code, userId: userId);
 
     if (res['success'] == true) {
-      final boardTitle = res['board']?['title'] ?? 'Board';
-      logActivity('Bergabung ke board: "$boardTitle"');
-      await loadUserBoards(userId.toString());
+      final String boardId = res['boardId']?.toString() ?? '';
+      final String boardTitle = res['boardTitle']?.toString() ?? 'Board';
+      final String ownerId = res['ownerId']?.toString() ?? '';
+
+      if (res['pending'] == true) {
+        if (ownerId.isNotEmpty) {
+          await createNotificationForUser(
+            targetUserId: ownerId,
+            title: 'Permintaan Bergabung ke Board',
+            subtitle:
+                '$userName meminta izin bergabung ke board "$boardTitle".',
+            type: 'Assignments',
+            priority: 'Medium',
+            boardId: boardId,
+          );
+        }
+      } else {
+        await loadUserBoards(userId);
+        logActivity('Bergabung ke board "$boardTitle"', boardId: boardId);
+      }
     }
     return res;
+  }
+
+  /// Langsung bergabung ke board Public tanpa kode undangan
+  Future<Map<String, dynamic>> joinPublicBoard(
+    String boardId,
+    String boardTitle,
+  ) async {
+    final userId = currentUserProfile['id']?.toString() ?? '';
+    if (userId.isEmpty) {
+      return {'success': false, 'message': 'Sesi pengguna tidak ditemukan.'};
+    }
+
+    final res = await BoardService.joinPublicBoard(
+      boardId: boardId,
+      userId: userId,
+    );
+    if (res['success'] == true) {
+      await loadUserBoards(userId);
+      logActivity('Bergabung ke board publik "$boardTitle"', boardId: boardId);
+    }
+    return res;
+  }
+
+  /// Owner menyetujui atau menolak permintaan gabung board Private
+  Future<void> respondJoinRequest({
+    required String boardId,
+    required String targetUserId,
+    required bool approve,
+  }) async {
+    final board = boards.firstWhere(
+      (b) => b['id']?.toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    final boardTitle = board['title']?.toString() ?? 'Board';
+
+    await BoardService.respondJoinRequest(
+      boardId: boardId,
+      userId: targetUserId,
+      approve: approve,
+    );
+
+    await createNotificationForUser(
+      targetUserId: targetUserId,
+      title: approve
+          ? 'Permintaan Bergabung Disetujui'
+          : 'Permintaan Bergabung Ditolak',
+      subtitle: approve
+          ? 'Anda sekarang resmi menjadi anggota board "$boardTitle".'
+          : 'Permintaan Anda untuk bergabung ke board "$boardTitle" ditolak.',
+      type: 'Assignments',
+      priority: 'Medium',
+      boardId: approve ? boardId : null,
+    );
+
+    final myId = currentUserProfile['id']?.toString() ?? '';
+    if (myId.isNotEmpty) {
+      await loadUserBoards(myId);
+    }
   }
 
   Future<bool> updateBoardSettings(

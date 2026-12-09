@@ -28,6 +28,22 @@ class AuthService {
     );
   }
 
+  static Future<bool> signInWithGoogle() async {
+    return await Supabase.instance.client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: 'io.supabase.timkerja://login-callback',
+      authScreenLaunchMode: LaunchMode.externalApplication,
+    );
+  }
+
+  /// Kirim email berisi tautan reset kata sandi.
+  static Future<void> resetPassword(String email) async {
+    await supabase.auth.resetPasswordForEmail(
+      email,
+      redirectTo: 'io.supabase.timkerja://login-callback',
+    );
+  }
+
   /// Log Out
   static Future<void> signOut() async {
     await supabase.auth.signOut();

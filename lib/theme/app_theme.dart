@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+import '../services/app_preferences.dart';
 
 /// Centralized Theme Mode Controller for Timkerja app.
 /// Allows toggling and observing light/dark theme anywhere in the app.
@@ -13,10 +17,32 @@ class AppThemeController extends ChangeNotifier {
   ThemeMode get themeMode => _themeMode;
   bool get isDarkMode => _themeMode == ThemeMode.dark;
 
+  /// Pulihkan pilihan tema terakhir saat aplikasi dibuka.
+  Future<void> loadSavedThemeMode() async {
+    final saved = await AppPreferences.getString(AppPreferences.themeModeKey);
+    final mode = switch (saved) {
+      'dark' => ThemeMode.dark,
+      'system' => ThemeMode.system,
+      'light' => ThemeMode.light,
+      _ => ThemeMode.light,
+    };
+    if (_themeMode != mode) {
+      _themeMode = mode;
+      notifyListeners();
+    }
+  }
+
   void setThemeMode(ThemeMode mode) {
     if (_themeMode != mode) {
       _themeMode = mode;
       notifyListeners();
+      unawaited(
+        AppPreferences.setString(AppPreferences.themeModeKey, switch (mode) {
+          ThemeMode.dark => 'dark',
+          ThemeMode.system => 'system',
+          ThemeMode.light => 'light',
+        }),
+      );
     }
   }
 
@@ -163,10 +189,7 @@ class AppGradients {
   static const LinearGradient softBlobGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [
-      Color(0x3300A896),
-      Color(0x0D00A896),
-    ],
+    colors: [Color(0x3300A896), Color(0x0D00A896)],
   );
 }
 
@@ -395,15 +418,11 @@ class AppTextStyles {
     color: AppColors.textMuted,
   );
 
-  static TextStyle get badgeText => _font(
-    fontSize: 11,
-    fontWeight: FontWeight.w600,
-  );
+  static TextStyle get badgeText =>
+      _font(fontSize: 11, fontWeight: FontWeight.w600);
 
-  static TextStyle get filterChipText => _font(
-    fontSize: 13,
-    fontWeight: FontWeight.w500,
-  );
+  static TextStyle get filterChipText =>
+      _font(fontSize: 13, fontWeight: FontWeight.w500);
 
   static TextStyle get statNumber => _font(
     fontSize: 20,
@@ -454,10 +473,7 @@ class AppTheme {
         selectedItemColor: AppColors.primary,
         unselectedItemColor: Color(0xFF94A3B8),
       ),
-      cardTheme: const CardThemeData(
-        color: Color(0xFFFFFFFF),
-        elevation: 0,
-      ),
+      cardTheme: const CardThemeData(color: Color(0xFFFFFFFF), elevation: 0),
       dividerTheme: const DividerThemeData(
         color: Color(0xFFEDF2F7),
         thickness: 1,
@@ -508,10 +524,7 @@ class AppTheme {
         ),
         focusedBorder: const OutlineInputBorder(
           borderRadius: AppRadius.roundedMd,
-          borderSide: BorderSide(
-            color: AppColors.borderFocused,
-            width: 1.8,
-          ),
+          borderSide: BorderSide(color: AppColors.borderFocused, width: 1.8),
         ),
         errorBorder: const OutlineInputBorder(
           borderRadius: AppRadius.roundedMd,
@@ -568,10 +581,7 @@ class AppTheme {
         selectedItemColor: AppColors.primary,
         unselectedItemColor: Color(0xFF64748B),
       ),
-      cardTheme: const CardThemeData(
-        color: Color(0xFF1E293B),
-        elevation: 0,
-      ),
+      cardTheme: const CardThemeData(color: Color(0xFF1E293B), elevation: 0),
       dividerTheme: const DividerThemeData(
         color: Color(0xFF243247),
         thickness: 1,
@@ -622,10 +632,7 @@ class AppTheme {
         ),
         focusedBorder: const OutlineInputBorder(
           borderRadius: AppRadius.roundedMd,
-          borderSide: BorderSide(
-            color: AppColors.borderFocused,
-            width: 1.8,
-          ),
+          borderSide: BorderSide(color: AppColors.borderFocused, width: 1.8),
         ),
         errorBorder: const OutlineInputBorder(
           borderRadius: AppRadius.roundedMd,

@@ -36,9 +36,17 @@ class _BoardScreenState extends State<BoardScreen> {
 
   RealtimeChannel? _boardChannel;
 
+  // Pencarian task di dalam board
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+
   @override
   void initState() {
     super.initState();
+    _searchCtrl.addListener(() {
+      if (!mounted) return;
+      setState(() => _searchQuery = _searchCtrl.text);
+    });
     // Muat daftar list & task terbaru dari Supabase saat layar dibuka
     AppDataController.instance.loadTasksForBoard(widget.boardId);
     _setupRealtimeSubscription();
@@ -86,6 +94,7 @@ class _BoardScreenState extends State<BoardScreen> {
       supabase.removeChannel(_boardChannel!);
     }
     _stopAutoScroll();
+    _searchCtrl.dispose();
     _horizontalScrollController.dispose();
     super.dispose();
   }
@@ -603,6 +612,17 @@ class _BoardScreenState extends State<BoardScreen> {
             .map((task) => Map<String, dynamic>.from(task))
             .toList();
 
+        // Saring task berdasarkan kata kunci pencarian (judul & deskripsi).
+        final String searchQuery = _searchQuery.trim().toLowerCase();
+        final List<Map<String, dynamic>> visibleTasks = searchQuery.isEmpty
+            ? boardTasks
+            : boardTasks.where((task) {
+                final title = task['title']?.toString().toLowerCase() ?? '';
+                final desc = task['desc']?.toString().toLowerCase() ?? '';
+                return title.contains(searchQuery) ||
+                    desc.contains(searchQuery);
+              }).toList();
+
         return Scaffold(
           backgroundColor: AppColors.background,
           appBar: AppBar(
@@ -749,7 +769,9 @@ class _BoardScreenState extends State<BoardScreen> {
                                 Row(
                                   children: [
                                     Text(
-                                      '${boardLists.length} lists • ${boardTasks.length} tasks',
+                                      searchQuery.isNotEmpty
+                                          ? '${visibleTasks.length} dari ${boardTasks.length} tasks'
+                                          : '${boardLists.length} lists • ${boardTasks.length} tasks',
                                       style: AppTextStyles.cardSubtitle,
                                     ),
                                     // MENAMPILKAN KODE BOARD (Khusus Pembuat Board)
@@ -829,6 +851,8 @@ class _BoardScreenState extends State<BoardScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: TextField(
+                              controller: _searchCtrl,
+                              textInputAction: TextInputAction.search,
                               decoration: InputDecoration(
                                 hintText: 'Cari task...',
                                 hintStyle: AppTextStyles.cardSubtitle.copyWith(
@@ -846,14 +870,52 @@ class _BoardScreenState extends State<BoardScreen> {
                               ),
                             ),
                           ),
-                          Icon(
-                            Icons.filter_list_rounded,
-                            color: AppColors.textSecondary,
-                            size: 20,
-                          ),
+                          if (_searchQuery.isNotEmpty)
+                            GestureDetector(
+                              onTap: () {
+                                _searchCtrl.clear();
+                                FocusScope.of(context).unfocus();
+                              },
+                              child: Icon(
+                                Icons.close_rounded,
+                                color: AppColors.textSecondary,
+                                size: 18,
+                              ),
+                            )
+                          else
+                            Icon(
+                              Icons.filter_list_rounded,
+                              color: AppColors.textSecondary,
+                              size: 20,
+                            ),
                         ],
                       ),
                     ),
+                    if (searchQuery.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(
+                            visibleTasks.isEmpty
+                                ? Icons.search_off_rounded
+                                : Icons.search_rounded,
+                            size: 14,
+                            color: AppColors.textMuted,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              visibleTasks.isEmpty
+                                  ? 'Tidak ada task yang cocok dengan pencarian.'
+                                  : '${visibleTasks.length} task ditemukan.',
+                              style: AppTextStyles.cardSubtitle.copyWith(
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -884,7 +946,7 @@ class _BoardScreenState extends State<BoardScreen> {
                       itemBuilder: (context, index) {
                         if (index < boardLists.length) {
                           final listTitle = boardLists[index];
-                          final listTasks = boardTasks
+                          final listTasks = visibleTasks
                               .where((t) => t['listName'] == listTitle)
                               .toList();
                           final isLocked = lockedLists.contains(listTitle);

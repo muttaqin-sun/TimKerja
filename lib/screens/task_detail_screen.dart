@@ -22,21 +22,24 @@ class TaskDetailScreen extends StatefulWidget {
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
 
-class _TaskDetailScreenState extends State<TaskDetailScreen> {
+class _TaskDetailScreenState extends State<TaskDetailScreen>
+    with WidgetsBindingObserver {
   late TextEditingController _descCtrl;
   final TextEditingController _subtaskCtrl = TextEditingController();
   final TextEditingController _commentCtrl = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
   final FocusNode _descFocusNode = FocusNode();
+  final FocusNode _subtaskFocusNode = FocusNode();
   bool _isEditingDesc = false;
   String _tempDescValue = '';
 
-  // Ganti _isUploadingAttachment dengan 4 variabel berikut:
   UploadStatus _uploadStatus = UploadStatus.idle;
   double _uploadProgress = 0.0;
   String _uploadingFileName = '';
   String? _uploadErrorMsg;
+
+  String _coverSize = 'header';
 
   final List<Color> _coverColors = const [
     Color(0xFF61BD4F),
@@ -52,14 +55,28 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   ];
 
   String? _commentMentionQuery;
+
+  // Dipakai untuk mendeteksi keyboard yang ditutup lewat tombol back HP.
+  double _lastViewInsetBottom = 0;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastViewInsetBottom =
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .implicitView
+            ?.viewInsets
+            .bottom ??
+        0;
     final task = AppDataController.instance.tasks.firstWhere(
       (t) => t['id'] == widget.taskId,
       orElse: () => <String, dynamic>{},
     );
     _tempDescValue = task['desc'] ?? '';
+    _coverSize = task['coverSize']?.toString() ?? 'header';
     _descCtrl = TextEditingController(text: _tempDescValue);
 
     _descFocusNode.addListener(() {
@@ -73,16 +90,48 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         setState(() => _commentMentionQuery = q);
       }
     });
+    // Sembunyikan composer komentar saat pengguna mengetik subtask agar
+    // keyboard tidak mendorong composer naik dan menutupi kolom subtask.
+    _subtaskFocusNode.addListener(() {
+      if (mounted) setState(() {});
+    });
     // Tarik data lampiran terbaru dari Supabase saat halaman detail dibuka
     AppDataController.instance.loadTaskAttachments(widget.taskId);
   }
 
   @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted) return;
+
+    final double bottomInset =
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .implicitView
+            ?.viewInsets
+            .bottom ??
+        0;
+    final bool keyboardWasVisible = _lastViewInsetBottom > 0;
+    _lastViewInsetBottom = bottomInset;
+
+    // Tombol back Android hanya menyembunyikan keyboard tanpa melepas fokus
+    // TextField. Tanpa ini, composer komentar tetap tersembunyi dan cursor
+    // masih menempel di kolom subtask. Saat keyboard tertutup, lepas fokus
+    // subtask agar composer kembali muncul dan cursor hilang.
+    if (keyboardWasVisible && bottomInset == 0 && _subtaskFocusNode.hasFocus) {
+      _subtaskFocusNode.unfocus();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _descCtrl.dispose();
     _subtaskCtrl.dispose();
     _commentCtrl.dispose();
     _descFocusNode.dispose();
+    _subtaskFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -292,14 +341,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                color: Colors.grey.shade200,
+                color: AppColors.surfaceMuted,
                 child: TextField(
                   controller: urlCtrl,
                   style: AppTextStyles.inputText.copyWith(fontSize: 14),
                   decoration: InputDecoration(
                     labelText: 'Paste any link here...',
                     labelStyle: TextStyle(
-                      color: Colors.grey.shade600,
+                      color: AppColors.textSecondary,
                       fontSize: 12,
                     ),
                     border: InputBorder.none,
@@ -312,14 +361,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ),
               const SizedBox(height: 8),
               Container(
-                color: Colors.grey.shade200,
+                color: AppColors.surfaceMuted,
                 child: TextField(
                   controller: nameCtrl,
                   style: AppTextStyles.inputText.copyWith(fontSize: 14),
                   decoration: InputDecoration(
                     hintText: 'Link name (optional)',
                     hintStyle: TextStyle(
-                      color: Colors.grey.shade500,
+                      color: AppColors.textMuted,
                       fontSize: 14,
                     ),
                     border: InputBorder.none,
@@ -410,7 +459,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   width: 32,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
+                    color: AppColors.border,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -608,7 +657,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
           border: Border(
-            bottom: BorderSide(color: Colors.grey.shade400, width: 1.5),
+            bottom: BorderSide(color: AppColors.border, width: 1.5),
           ),
         ),
         child: Row(
@@ -621,11 +670,59 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 style: AppTextStyles.inputText.copyWith(fontSize: 14),
               ),
             ),
-            const Icon(Icons.arrow_drop_down, size: 20, color: Colors.grey),
+            Icon(Icons.arrow_drop_down, size: 20, color: AppColors.textMuted),
           ],
         ),
       ),
     );
+  }
+
+  String _formatAbsoluteDate(DateTime dt) => "${dt.day}/${dt.month}/${dt.year}";
+
+  String _formatAbsoluteTime(DateTime dt) =>
+      "${dt.hour.toString().padLeft(2, '0')}.${dt.minute.toString().padLeft(2, '0')}";
+
+  /// Mengonversi pilihan dropdown tanggal & waktu menjadi nilai kalender absolut
+  Map<String, String> _resolvePresetDateTime({
+    required String selectedDateOption,
+    required String currentTimeText,
+  }) {
+    final now = DateTime.now();
+    DateTime targetDate = now;
+    String resolvedTime = currentTimeText;
+
+    if (selectedDateOption == 'Hari ini') {
+      targetDate = now;
+    } else if (selectedDateOption == 'Besok') {
+      // Tepat +24 jam dari saat pilihan ditekan
+      targetDate = now.add(const Duration(days: 1));
+      if (resolvedTime == 'Waktu' || resolvedTime.isEmpty) {
+        resolvedTime = _formatAbsoluteTime(targetDate);
+      }
+    } else if (selectedDateOption == 'Minggu Depan') {
+      // Tepat 7 x 24 jam (1 minggu penuh) dari saat pilihan ditekan
+      targetDate = now.add(const Duration(days: 7));
+      if (resolvedTime == 'Waktu' || resolvedTime.isEmpty) {
+        resolvedTime = _formatAbsoluteTime(targetDate);
+      }
+    }
+
+    return {'date': _formatAbsoluteDate(targetDate), 'time': resolvedTime};
+  }
+
+  String _resolvePresetTime(String selectedTimeOption) {
+    switch (selectedTimeOption) {
+      case 'Pagi':
+        return '09.00';
+      case 'Siang':
+        return '12.00';
+      case 'Sore':
+        return '15.00';
+      case 'Malam':
+        return '20.00';
+      default:
+        return selectedTimeOption;
+    }
   }
 
   void _showStartDateDialog(Map<String, dynamic> task) {
@@ -672,12 +769,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               );
                               if (date != null) {
                                 setModalState(
-                                  () => localDateText =
-                                      "${date.day}/${date.month}/${date.year}",
+                                  () =>
+                                      localDateText = _formatAbsoluteDate(date),
                                 );
                               }
                             } else {
-                              setModalState(() => localDateText = val);
+                              final resolved = _resolvePresetDateTime(
+                                selectedDateOption: val,
+                                currentTimeText: localTimeText,
+                              );
+                              setModalState(() {
+                                localDateText = resolved['date']!;
+                                localTimeText = resolved['time']!;
+                              });
                             }
                           },
                         ),
@@ -707,7 +811,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 );
                               }
                             } else {
-                              setModalState(() => localTimeText = val);
+                              setModalState(
+                                () => localTimeText = _resolvePresetTime(val),
+                              );
                             }
                           },
                         ),
@@ -718,10 +824,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           localDateText = "Tanggal";
                           localTimeText = "Waktu";
                         }),
-                        child: const Icon(
+                        child: Icon(
                           Icons.close_rounded,
                           size: 20,
-                          color: Colors.grey,
+                          color: AppColors.textMuted,
                         ),
                       ),
                     ],
@@ -741,7 +847,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 ),
                 TextButton(
                   onPressed: () {
-                    // Update data ke memori global
+                    // Pastikan jika masih ada label relatif lama, dikonversi sebelum simpan
+                    if (localDateText == 'Hari ini' ||
+                        localDateText == 'Besok' ||
+                        localDateText == 'Minggu Depan') {
+                      final resolved = _resolvePresetDateTime(
+                        selectedDateOption: localDateText,
+                        currentTimeText: localTimeText,
+                      );
+                      localDateText = resolved['date']!;
+                      localTimeText = resolved['time']!;
+                    }
+                    localTimeText = _resolvePresetTime(localTimeText);
+
                     AppDataController.instance.setTaskStartDate(
                       widget.taskId,
                       localDateText,
@@ -810,13 +928,21 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 firstDate: DateTime(2000),
                                 lastDate: DateTime(2100),
                               );
-                              if (date != null)
+                              if (date != null) {
                                 setModalState(
-                                  () => localDateText =
-                                      "${date.day}/${date.month}/${date.year}",
+                                  () =>
+                                      localDateText = _formatAbsoluteDate(date),
                                 );
+                              }
                             } else {
-                              setModalState(() => localDateText = val);
+                              final resolved = _resolvePresetDateTime(
+                                selectedDateOption: val,
+                                currentTimeText: localTimeText,
+                              );
+                              setModalState(() {
+                                localDateText = resolved['date']!;
+                                localTimeText = resolved['time']!;
+                              });
                             }
                           },
                         ),
@@ -839,13 +965,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 context: context,
                                 initialTime: TimeOfDay.now(),
                               );
-                              if (time != null)
+                              if (time != null) {
                                 setModalState(
                                   () => localTimeText =
                                       "${time.hour.toString().padLeft(2, '0')}.${time.minute.toString().padLeft(2, '0')}",
                                 );
+                              }
                             } else {
-                              setModalState(() => localTimeText = val);
+                              setModalState(
+                                () => localTimeText = _resolvePresetTime(val),
+                              );
                             }
                           },
                         ),
@@ -856,10 +985,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           localDateText = "Tanggal";
                           localTimeText = "Waktu";
                         }),
-                        child: const Icon(
+                        child: Icon(
                           Icons.close_rounded,
                           size: 20,
-                          color: Colors.grey,
+                          color: AppColors.textMuted,
                         ),
                       ),
                     ],
@@ -870,7 +999,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     style: AppTextStyles.cardSubtitle.copyWith(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: Colors.black87,
+                      color: AppColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -932,7 +1061,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 ),
                 TextButton(
                   onPressed: () {
-                    // Update data ke memori global
+                    if (localDateText == 'Hari ini' ||
+                        localDateText == 'Besok' ||
+                        localDateText == 'Minggu Depan') {
+                      final resolved = _resolvePresetDateTime(
+                        selectedDateOption: localDateText,
+                        currentTimeText: localTimeText,
+                      );
+                      localDateText = resolved['date']!;
+                      localTimeText = resolved['time']!;
+                    }
+                    localTimeText = _resolvePresetTime(localTimeText);
+
                     AppDataController.instance.setTaskDueDate(
                       widget.taskId,
                       localDateText,
@@ -959,267 +1099,330 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 
   void _showCoverSettingsModal(Map<String, dynamic> task) {
+    int? modalColorVal = task['coverColor'] != null
+        ? int.tryParse(task['coverColor'].toString())
+        : null;
+    String modalSize = task['coverSize']?.toString() ?? _coverSize;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      builder: (context) {
-        int? modalColorVal = task['coverColor'] != null
-            ? int.tryParse(task['coverColor'].toString())
-            : null;
-        String modalSize = task['coverSize'] ?? 'header';
+      builder: (sheetCtx) {
+        final double bottomNavPadding = MediaQuery.of(sheetCtx)
+            .viewPadding
+            .bottom;
 
         return StatefulBuilder(
-          builder: (context, setModalState) {
+          builder: (modalCtx, setModalState) {
             final Color? currentColor = modalColorVal != null
                 ? Color(modalColorVal!)
                 : null;
 
             return SafeArea(
-              child: SizedBox(
-                height: MediaQuery.of(context).size.height * 0.85,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                          Text(
-                            'Cover settings',
-                            style: AppTextStyles.screenTitle.copyWith(
-                              fontSize: 18,
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              color: AppColors.error,
-                            ),
-                            onPressed: () {
-                              setModalState(() {
-                                modalColorVal = null;
-                              });
-                              AppDataController.instance.setTaskCover(
-                                widget.taskId,
-                                null,
-                              );
-                              Navigator.pop(context);
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(20.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Sizes', style: AppTextStyles.sectionTitle),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: GestureDetector(
-                                    onTap: () {
-                                      if (currentColor != null) {
-                                        setModalState(() {
-                                          modalSize = 'header';
-                                        });
-                                        AppDataController.instance.setTaskCover(
-                                          widget.taskId,
-                                          currentColor,
-                                          size: 'header',
-                                        );
-                                      }
-                                    },
-                                    child: Container(
-                                      height: 70,
-                                      decoration: BoxDecoration(
-                                        color: AppColors.surface,
-                                        borderRadius: AppRadius.roundedMd,
-                                        border: Border.all(
-                                          color:
-                                              modalSize == 'header' &&
-                                                  currentColor != null
-                                              ? AppColors.primary
-                                              : AppColors.border,
-                                          width:
-                                              modalSize == 'header' &&
-                                                  currentColor != null
-                                              ? 2
-                                              : 1,
-                                        ),
-                                      ),
-                                      child: Column(
-                                        children: [
-                                          Expanded(
-                                            flex: 1,
-                                            child: Container(
-                                              decoration: BoxDecoration(
-                                                color:
-                                                    currentColor ??
-                                                    Colors.grey.shade300,
-                                                borderRadius:
-                                                    const BorderRadius.vertical(
-                                                      top: Radius.circular(6),
-                                                    ),
-                                              ),
-                                            ),
-                                          ),
-                                          Expanded(
-                                            flex: 1,
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(
-                                                6.0,
-                                              ),
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Container(
-                                                    height: 4,
-                                                    width: double.infinity,
-                                                    color: Colors.grey.shade300,
-                                                  ),
-                                                  const SizedBox(height: 4),
-                                                  Container(
-                                                    height: 4,
-                                                    width: 40,
-                                                    color: Colors.grey.shade300,
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: GestureDetector(
-                                    onTap: () {
-                                      if (currentColor != null) {
-                                        setModalState(() {
-                                          modalSize = 'full';
-                                        });
-                                        AppDataController.instance.setTaskCover(
-                                          widget.taskId,
-                                          currentColor,
-                                          size: 'full',
-                                        );
-                                      }
-                                    },
-                                    child: Container(
-                                      height: 70,
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        color:
-                                            currentColor ??
-                                            Colors.grey.shade300,
-                                        borderRadius: AppRadius.roundedMd,
-                                        border: Border.all(
-                                          color:
-                                              modalSize == 'full' &&
-                                                  currentColor != null
-                                              ? AppColors.primary
-                                              : AppColors.border,
-                                          width:
-                                              modalSize == 'full' &&
-                                                  currentColor != null
-                                              ? 2
-                                              : 1,
-                                        ),
-                                      ),
-                                      alignment: Alignment.bottomLeft,
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.end,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Container(
-                                            height: 4,
-                                            width: double.infinity,
-                                            color: Colors.white70,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Container(
-                                            height: 4,
-                                            width: 40,
-                                            color: Colors.white70,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 24),
-
-                            Text('Colors', style: AppTextStyles.sectionTitle),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 10,
-                              children: _coverColors.map((color) {
-                                final isSelected = modalColorVal == color.value;
-                                return GestureDetector(
-                                  onTap: () {
-                                    setModalState(() {
-                                      modalColorVal = color.value;
-                                    });
-                                    AppDataController.instance.setTaskCover(
-                                      widget.taskId,
-                                      color,
-                                      size: modalSize,
-                                    );
-                                  },
-                                  child: Container(
-                                    width:
-                                        (MediaQuery.of(context).size.width -
-                                            80) /
-                                        5,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: color,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: isSelected
-                                          ? Border.all(
-                                              color: AppColors.primary,
-                                              width: 2.5,
-                                            )
-                                          : null,
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                            const SizedBox(height: 24),
-                          ],
+              top: false,
+              child: Stack(
+                children: [
+                  // Aksen daun mint lembut di pojok kanan bawah
+                  Positioned(
+                    right: -24,
+                    bottom: -24,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 145,
+                        height: 145,
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withOpacity(0.07),
+                          shape: BoxShape.circle,
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      12,
+                      20,
+                      bottomNavPadding + 24,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Handle bar
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: AppColors.border,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Header: X | Cover Settings | Hapus (Merah)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            IconButton(
+                              icon: Icon(
+                                Icons.close_rounded,
+                                color: AppColors.textPrimary,
+                              ),
+                              onPressed: () => Navigator.pop(sheetCtx),
+                            ),
+                            Text(
+                              'Cover Settings',
+                              style: AppTextStyles.screenTitle.copyWith(
+                                fontSize: 18,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Hapus Cover',
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                color: AppColors.error,
+                              ),
+                              onPressed: () {
+                                setModalState(() {
+                                  modalColorVal = null;
+                                  modalSize = 'header';
+                                });
+                                setState(() {
+                                  _coverSize = 'header';
+                                });
+                                AppDataController.instance.setTaskCover(
+                                  widget.taskId,
+                                  null,
+                                );
+                                Navigator.pop(sheetCtx);
+                              },
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 16),
+                        const SizedBox(height: 8),
+
+                        // Bagian 1: Ukuran
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.open_in_full_rounded,
+                              size: 18,
+                              color: AppColors.textPrimary,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Ukuran',
+                              style: AppTextStyles.sectionTitle.copyWith(
+                                fontSize: 15,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _buildSizePreviewOption(
+                                isSelected: modalSize == 'header',
+                                isLarge: false,
+                                previewColor: currentColor ?? AppColors.primary,
+                                onTap: () {
+                                  setModalState(() => modalSize = 'header');
+                                  setState(() => _coverSize = 'header');
+                                  if (currentColor != null) {
+                                    AppDataController.instance.setTaskCover(
+                                      widget.taskId,
+                                      currentColor,
+                                      size: 'header',
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildSizePreviewOption(
+                                isSelected:
+                                    modalSize == 'full' || modalSize == 'large',
+                                isLarge: true,
+                                previewColor: currentColor ?? AppColors.primary,
+                                onTap: () {
+                                  setModalState(() => modalSize = 'full');
+                                  setState(() => _coverSize = 'full');
+                                  if (currentColor != null) {
+                                    AppDataController.instance.setTaskCover(
+                                      widget.taskId,
+                                      currentColor,
+                                      size: 'full',
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 22),
+
+                        // Bagian 2: Warna
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.palette_outlined,
+                              size: 18,
+                              color: AppColors.textPrimary,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Warna',
+                              style: AppTextStyles.sectionTitle.copyWith(
+                                fontSize: 15,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _coverColors.length,
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 5,
+                                crossAxisSpacing: 10,
+                                mainAxisSpacing: 10,
+                                childAspectRatio: 1.45,
+                              ),
+                          itemBuilder: (context, index) {
+                            final color = _coverColors[index];
+                            final isSelected = modalColorVal == color.value;
+                            return GestureDetector(
+                              onTap: () {
+                                setModalState(() {
+                                  modalColorVal = color.value;
+                                });
+                                AppDataController.instance.setTaskCover(
+                                  widget.taskId,
+                                  color,
+                                  size: modalSize,
+                                );
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: isSelected
+                                      ? Border.all(
+                                          color: AppColors.primary,
+                                          width: 2.5,
+                                        )
+                                      : null,
+                                ),
+                                child: isSelected
+                                    ? const Center(
+                                        child: Icon(
+                                          Icons.check_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             );
           },
         );
       },
+    );
+  }
+
+  Widget _buildSizePreviewOption({
+    required bool isSelected,
+    required bool isLarge,
+    required Color previewColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        height: 92,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? AppColors.primary : AppColors.borderLight,
+            width: isSelected ? 2 : 1.2,
+          ),
+        ),
+        child: Stack(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  height: isLarge ? 48 : 34,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: previewColor.withOpacity(isSelected ? 0.65 : 0.35),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  height: 5,
+                  width: 85,
+                  decoration: BoxDecoration(
+                    color: AppColors.borderLight,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Container(
+                  height: 5,
+                  width: 52,
+                  decoration: BoxDecoration(
+                    color: AppColors.borderLight,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ],
+            ),
+            if (isSelected)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: const BoxDecoration(
+                    color: AppColors.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1542,9 +1745,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           orElse: () => <String, dynamic>{'title': 'Unknown'},
         );
         final boardMembers = (board['members'] as List?) ?? [];
-        final members = (task['members'] as List?)?.isNotEmpty == true
-            ? (task['members'] as List)
-            : boardMembers;
         final String currentStatus = task['status'] ?? 'To Do';
 
         final int? coverColorVal = task['coverColor'] != null
@@ -1553,17 +1753,37 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         final Color? coverColor = coverColorVal != null
             ? Color(coverColorVal)
             : null;
+        final String activeCoverSize =
+            task['coverSize']?.toString() ?? _coverSize;
+        final bool isFullCover =
+            activeCoverSize == 'full' || activeCoverSize == 'large';
+
+        // Warna teks & ikon adaptif khusus di dalam persegi kartu Cover
+        final bool isDarkCover =
+            coverColor != null &&
+            ThemeData.estimateBrightnessForColor(coverColor) == Brightness.dark;
+        final Color coverTextColor = coverColor == null
+            ? AppColors.textPrimary
+            : (isDarkCover ? Colors.white : const Color(0xFF1E293B));
+        final Color coverIconBoxBg = coverColor == null
+            ? const Color(0xFFD1F2EB)
+            : (isDarkCover
+                  ? Colors.white.withOpacity(0.22)
+                  : Colors.black.withOpacity(0.08));
+        final Color coverIconColor = coverColor == null
+            ? AppColors.primary
+            : coverTextColor;
 
         final String startDateDisplay =
             (task['startDate'] != null && task['startDate'] != 'Tanggal')
-            ? "${task['startDate']} ${task['startTime'] ?? ''}"
+            ? "${task['startDate']} ${task['startTime'] ?? ''}".trim()
             : "";
         final String dueDateDisplay =
             (task['dueDate'] != null && task['dueDate'] != 'Tanggal')
-            ? "${task['dueDate']} ${task['dueTime'] ?? ''}"
+            ? "${task['dueDate']} ${task['dueTime'] ?? ''}".trim()
             : "";
 
-        // Cek peran user, status review (Tahap 3), dan status overdue (Tahap 4)
+        // Cek peran user, status review, dan status overdue
         final String myUserId = currentUser['id']?.toString() ?? '';
         final currentMemberMap = boardMembers.firstWhere(
           (m) => m is Map && m['userId']?.toString() == myUserId,
@@ -1582,978 +1802,1335 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         final bool isOverdue = AppDataController.instance.isTaskOverdue(task);
         final bool isLockedForMember = isOverdue && !isManager;
 
+        final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
+        final bool isEditingSubtask = _subtaskFocusNode.hasFocus;
+        final double systemNavPadding = MediaQuery.of(context)
+            .viewPadding
+            .bottom;
+
+        final Color myAvatarColor = currentUser['avatarColor'] is int
+            ? Color(currentUser['avatarColor'] as int)
+            : AppColors.primary;
+        final String myInitials =
+            (currentUser['initials'] ??
+                    _getInitials(currentUser['name']?.toString() ?? 'U'))
+                .toString();
+
         return Scaffold(
           backgroundColor: AppColors.background,
+          extendBodyBehindAppBar: true,
           resizeToAvoidBottomInset: true,
           appBar: AppBar(
-            backgroundColor: coverColor ?? AppColors.background,
+            backgroundColor: Colors.transparent,
             elevation: 0,
-            iconTheme: IconThemeData(
-              color: coverColor != null ? Colors.white : AppColors.textPrimary,
-            ),
+            scrolledUnderElevation: 0,
+            iconTheme: IconThemeData(color: AppColors.textPrimary),
             title: Text(
               'Detail Task',
               style: AppTextStyles.screenTitle.copyWith(
                 fontSize: 18,
-                color: coverColor != null
-                    ? Colors.white
-                    : AppColors.textPrimary,
+                color: AppColors.textPrimary,
               ),
             ),
             centerTitle: true,
           ),
-          body: Column(
+          body: Stack(
             children: [
-              if (coverColor != null && task['coverSize'] == 'full')
-                Container(
-                  height: 60,
-                  width: double.infinity,
-                  color: coverColor,
-                ),
-
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: _scrollController,
-                  padding: EdgeInsets.only(
-                    left: AppSpacing.screenPadding.left,
-                    right: AppSpacing.screenPadding.right,
-                    top: 16,
-                    bottom: 100,
+              // Aksen dekoratif mint halus di pojok kanan atas
+              Positioned(
+                top: -35,
+                right: -35,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 150,
+                    height: 150,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withOpacity(0.08),
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: isLockedForMember
-                            ? null
-                            : () => _showCoverSettingsModal(task),
-                        icon: const Icon(Icons.video_label_rounded, size: 18),
-                        label: const Text('Cover'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.textPrimary,
-                          backgroundColor: AppColors.surface,
-                          side: BorderSide(color: AppColors.borderLight),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
+                ),
+              ),
+              SafeArea(
+                bottom: false,
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: _scrollController,
+                        padding: EdgeInsets.only(
+                          left: AppSpacing.screenPadding.left,
+                          right: AppSpacing.screenPadding.right,
+                          top: 8,
+                          bottom: 24,
                         ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: AppRadius.roundedLg,
-                          border: Border.all(color: AppColors.borderLight),
-                        ),
-                        child: Row(
+                        physics: const BouncingScrollPhysics(),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            // 1. KARTU COVER (Persegi ini yang berubah warna saat dipilih)
                             GestureDetector(
+                              onTap: isLockedForMember
+                                  ? null
+                                  : () => _showCoverSettingsModal(task),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                width: double.infinity,
+                                constraints: BoxConstraints(
+                                  minHeight: (coverColor != null && isFullCover)
+                                      ? 124
+                                      : 68,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: coverColor ?? AppColors.surface,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: coverColor != null
+                                        ? coverColor.withOpacity(0.85)
+                                        : AppColors.borderLight,
+                                    width: 1.2,
+                                  ),
+                                  boxShadow: [AppShadows.card],
+                                ),
+                                child: Align(
+                                  alignment: (coverColor != null && isFullCover)
+                                      ? Alignment.bottomLeft
+                                      : Alignment.centerLeft,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          color: coverIconBoxBg,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          Icons.image_outlined,
+                                          size: 22,
+                                          color: coverIconColor,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 14),
+                                      Text(
+                                        'Cover',
+                                        style: AppTextStyles.cardTitle.copyWith(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                          color: coverTextColor,
+                                        ),
+                                      ),
+                                      if (!isLockedForMember) ...[
+                                        const SizedBox(width: 6),
+                                        Icon(
+                                          Icons.edit_outlined,
+                                          size: 15,
+                                          color: coverTextColor.withOpacity(
+                                            0.75,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+
+                            // 2. KARTU JUDUL TASK & STATUS
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: AppColors.borderLight,
+                                  width: 1.2,
+                                ),
+                                boxShadow: [AppShadows.card],
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () {
+                                      if (isLockedForMember) {
+                                        _showLockedSnackBar();
+                                        return;
+                                      }
+                                      AppDataController.instance
+                                          .toggleTaskCompletion(widget.taskId);
+                                    },
+                                    child: Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: task['isDone'] == true
+                                            ? AppColors.primary
+                                            : Colors.transparent,
+                                        border: Border.all(
+                                          color: task['isDone'] == true
+                                              ? AppColors.primary
+                                              : AppColors.border,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: task['isDone'] == true
+                                          ? const Icon(
+                                              Icons.check_rounded,
+                                              color: Colors.white,
+                                              size: 24,
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          task['title'] ?? '',
+                                          style: AppTextStyles.screenTitle
+                                              .copyWith(
+                                                fontSize: 17,
+                                                decoration:
+                                                    (task['isDone'] == true)
+                                                    ? TextDecoration.lineThrough
+                                                    : null,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              Icons.folder_rounded,
+                                              size: 14,
+                                              color: AppColors.textMuted,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Expanded(
+                                              child: Text(
+                                                '${board['title']} • ${task['listName'] ?? 'No List'}',
+                                                style: AppTextStyles
+                                                    .cardSubtitle
+                                                    .copyWith(fontSize: 12),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 300),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _getStatusColor(currentStatus)
+                                          .withOpacity(0.15),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      currentStatus,
+                                      style: AppTextStyles.cardSubtitle
+                                          .copyWith(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: _getStatusColor(
+                                              currentStatus,
+                                            ),
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+
+                            // 3. BANNER PENGUNCIAN JIKA OVERDUE
+                            if (isOverdue) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: AppColors.priorityHighBg,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: AppColors.error.withOpacity(0.45),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.lock_clock_rounded,
+                                      color: AppColors.error,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            isLockedForMember
+                                                ? 'Akses Dikunci (Melewati Tenggat)'
+                                                : 'Tugas Melewati Tenggat Waktu',
+                                            style: AppTextStyles.cardTitle
+                                                .copyWith(
+                                                  fontSize: 13,
+                                                  color: AppColors
+                                                      .priorityHighText,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            isLockedForMember
+                                                ? 'Batas waktu pengerjaan telah berakhir. Hubungi Manager untuk memperpanjang Due Date.'
+                                                : 'Tugas ini telah melewati tenggat. Sebagai Manager, Anda dapat memperpanjang Due Date di bawah untuk membuka kunci bagi anggota.',
+                                            style: AppTextStyles.cardSubtitle
+                                                .copyWith(
+                                                  fontSize: 11,
+                                                  color: AppColors
+                                                      .priorityHighText
+                                                      .withOpacity(0.9),
+                                                  height: 1.35,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+
+                            // 4. PANEL VALIDASI & REVISI MANAGER
+                            if (showReviewSection) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: reviewStatus == 'approved'
+                                      ? AppColors.priorityLowBg
+                                      : reviewStatus == 'revision'
+                                      ? AppColors.priorityHighBg
+                                      : AppColors.primarySurface,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: reviewStatus == 'approved'
+                                        ? AppColors.success.withOpacity(0.4)
+                                        : reviewStatus == 'revision'
+                                        ? AppColors.error.withOpacity(0.4)
+                                        : AppColors.primary.withOpacity(0.35),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          reviewStatus == 'approved'
+                                              ? Icons.verified_rounded
+                                              : reviewStatus == 'revision'
+                                              ? Icons.assignment_return_rounded
+                                              : Icons.hourglass_empty_rounded,
+                                          size: 19,
+                                          color: reviewStatus == 'approved'
+                                              ? AppColors.success
+                                              : reviewStatus == 'revision'
+                                              ? AppColors.error
+                                              : AppColors.primary,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            reviewStatus == 'approved'
+                                                ? 'Tugas Tervalidasi (Valid)'
+                                                : reviewStatus == 'revision'
+                                                ? 'Perlu Revisi dari Manager'
+                                                : 'Menunggu Validasi Manager',
+                                            style: AppTextStyles.cardTitle
+                                                .copyWith(
+                                                  fontSize: 13.5,
+                                                  color:
+                                                      reviewStatus == 'approved'
+                                                      ? AppColors
+                                                            .priorityLowText
+                                                      : reviewStatus ==
+                                                            'revision'
+                                                      ? AppColors
+                                                            .priorityHighText
+                                                      : AppColors.primary,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (reviewNote != null &&
+                                        reviewNote.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.all(10),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.surface,
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Catatan Manager: "$reviewNote"',
+                                          style: AppTextStyles.cardSubtitle
+                                              .copyWith(
+                                                fontSize: 12,
+                                                color: AppColors.textPrimary,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                    if (isManager &&
+                                        (reviewStatus == 'pending_review' ||
+                                            (task['isDone'] == true &&
+                                                reviewStatus !=
+                                                    'approved'))) ...[
+                                      const SizedBox(height: 12),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: OutlinedButton.icon(
+                                              onPressed: _showRevisionDialog,
+                                              icon: const Icon(
+                                                Icons.edit_note_rounded,
+                                                size: 18,
+                                              ),
+                                              label: const Text(
+                                                'Revisi',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              style: OutlinedButton.styleFrom(
+                                                backgroundColor:
+                                                    AppColors.surface,
+                                                foregroundColor: const Color(
+                                                  0xFFE05252,
+                                                ),
+                                                side: const BorderSide(
+                                                  color: Color(0xFFF2B8B5),
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 12,
+                                                    ),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: ElevatedButton.icon(
+                                              onPressed: () async {
+                                                await AppDataController.instance
+                                                    .reviewTaskDecision(
+                                                      taskId: widget.taskId,
+                                                      isApproved: true,
+                                                    );
+                                                if (mounted) {
+                                                  ScaffoldMessenger.of(context)
+                                                      .showSnackBar(
+                                                        const SnackBar(
+                                                          content: Text(
+                                                            'Tugas disetujui sebagai Valid',
+                                                          ),
+                                                          backgroundColor:
+                                                              AppColors.success,
+                                                        ),
+                                                      );
+                                                }
+                                              },
+                                              icon: const Icon(
+                                                Icons
+                                                    .check_circle_outline_rounded,
+                                                size: 18,
+                                                color: Colors.white,
+                                              ),
+                                              label: const Text(
+                                                'Setujui (Valid)',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor:
+                                                    AppColors.primary,
+                                                elevation: 0,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 12,
+                                                    ),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                    if (!isManager &&
+                                        reviewStatus == 'revision') ...[
+                                      const SizedBox(height: 10),
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: ElevatedButton.icon(
+                                          onPressed: isLockedForMember
+                                              ? _showLockedSnackBar
+                                              : () async {
+                                                  await AppDataController
+                                                      .instance
+                                                      .submitTaskForReview(
+                                                        widget.taskId,
+                                                      );
+                                                  if (mounted) {
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      const SnackBar(
+                                                        content: Text(
+                                                          'Revisi dikirim ulang untuk validasi Manager',
+                                                        ),
+                                                        backgroundColor:
+                                                            AppColors.primary,
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                          icon: const Icon(
+                                            Icons.send_rounded,
+                                            size: 16,
+                                            color: Colors.white,
+                                          ),
+                                          label: const Text(
+                                            'Kirim Ulang Hasil Revisi',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: AppColors.primary,
+                                            elevation: 0,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                            ],
+
+                            // 5. DESKRIPSI
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.description_outlined,
+                                  size: 20,
+                                  color: AppColors.textPrimary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Deskripsi',
+                                  style: AppTextStyles.sectionTitle,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _descCtrl,
+                              focusNode: _descFocusNode,
+                              readOnly: isLockedForMember,
+                              maxLines: 4,
+                              style: AppTextStyles.inputText.copyWith(
+                                fontSize: 13.5,
+                                height: 1.5,
+                                color: AppColors.textSecondary,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Tulis deskripsi...',
+                                hintStyle: AppTextStyles.cardSubtitle,
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide(
+                                    color: AppColors.borderLight,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: const BorderSide(
+                                    color: AppColors.primary,
+                                    width: 1.4,
+                                  ),
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide(
+                                    color: AppColors.borderLight,
+                                  ),
+                                ),
+                                filled: true,
+                                fillColor: AppColors.surface,
+                              ),
+                            ),
+
+                            if (_isEditingDesc && !isLockedForMember) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  InkWell(
+                                    onTap: _saveDescription,
+                                    borderRadius: BorderRadius.circular(20),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(8),
+                                      decoration: BoxDecoration(
+                                        color: Colors.green.shade50,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: Colors.green,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: const Icon(
+                                        Icons.check,
+                                        color: Colors.green,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  InkWell(
+                                    onTap: _cancelDescriptionEdit,
+                                    borderRadius: BorderRadius.circular(20),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(8),
+                                      decoration: BoxDecoration(
+                                        color: Colors.red.shade50,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: Colors.red,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: const Icon(
+                                        Icons.close,
+                                        color: Colors.red,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 18),
+
+                            // 6. START DATE & DUE DATE (PIL INTERAKTIF)
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.access_time_rounded,
+                                  color: AppColors.textPrimary,
+                                  size: 19,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Start date',
+                                  style: AppTextStyles.sectionTitle.copyWith(
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            InkWell(
                               onTap: () {
                                 if (isLockedForMember) {
                                   _showLockedSnackBar();
                                   return;
                                 }
-                                AppDataController.instance.toggleTaskCompletion(
-                                  widget.taskId,
-                                );
+                                _showStartDateDialog(task);
                               },
+                              borderRadius: BorderRadius.circular(12),
                               child: Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: task['isDone'] == true
-                                      ? AppColors.success
-                                      : Colors.transparent,
-                                  border: Border.all(
-                                    color: task['isDone'] == true
-                                        ? AppColors.success
-                                        : AppColors.border,
-                                    width: 2,
-                                  ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 13,
                                 ),
-                                child: task['isDone'] == true
-                                    ? const Icon(
-                                        Icons.check_rounded,
-                                        color: Colors.white,
-                                        size: 24,
-                                      )
-                                    : null,
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    task['title'] ?? '',
-                                    style: AppTextStyles.cardTitle.copyWith(
-                                      fontSize: 16,
-                                      decoration: (task['isDone'] == true)
-                                          ? TextDecoration.lineThrough
-                                          : null,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        Icons.folder_rounded,
-                                        size: 14,
-                                        color: AppColors.textMuted,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Expanded(
-                                        child: Text(
-                                          '${board['title']} • ${task['listName'] ?? 'No List'}',
-                                          style: AppTextStyles.cardSubtitle
-                                              .copyWith(fontSize: 12),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 300,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: _getStatusColor(currentStatus)
-                                              .withOpacity(0.15),
-                                          borderRadius: AppRadius.roundedXs,
-                                        ),
-                                        child: Text(
-                                          currentStatus,
-                                          style: AppTextStyles.cardSubtitle
-                                              .copyWith(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: _getStatusColor(
-                                                  currentStatus,
-                                                ),
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-
-                      // Banner Penguncian Akses Jika Overdue (Tahap 4)
-                      if (isOverdue) ...[
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF2F2),
-                            borderRadius: AppRadius.roundedLg,
-                            border: Border.all(
-                              color: const Color(0xFFFCA5A5),
-                              width: 1.3,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.lock_clock_rounded,
-                                color: AppColors.error,
-                                size: 22,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
                                   children: [
-                                    Text(
-                                      isLockedForMember
-                                          ? 'Akses Dikunci (Melewati Tenggat)'
-                                          : 'Tugas Melewati Tenggat Waktu',
-                                      style: AppTextStyles.cardTitle.copyWith(
-                                        fontSize: 13,
-                                        color: const Color(0xFF991B1B),
+                                    const Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 18,
+                                      color: AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        startDateDisplay.isNotEmpty
+                                            ? startDateDisplay
+                                            : 'Pilih tanggal mulai',
+                                        style: AppTextStyles.cardTitle.copyWith(
+                                          fontSize: 14,
+                                          color: startDateDisplay.isNotEmpty
+                                              ? AppColors.textPrimary
+                                              : AppColors.textMuted,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      isLockedForMember
-                                          ? 'Batas waktu pengerjaan telah berakhir. Hubungi Manager untuk memperpanjang Due Date.'
-                                          : 'Tugas ini telah melewati tenggat. Sebagai Manager, Anda dapat memperpanjang Due Date di bawah untuk membuka kunci bagi anggota.',
-                                      style: AppTextStyles.cardSubtitle
-                                          .copyWith(
-                                            fontSize: 11,
-                                            color: const Color(0xFFB91C1C),
-                                            height: 1.35,
-                                          ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 20,
+                                      color: AppColors.textMuted,
                                     ),
                                   ],
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
-
-                      // Panel Validasi & Revisi Tugas oleh Manager (Tahap 3)
-                      if (showReviewSection) ...[
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: reviewStatus == 'approved'
-                                ? const Color(0xFFECFDF5)
-                                : reviewStatus == 'revision'
-                                ? const Color(0xFFFEF2F2)
-                                : const Color(0xFFFFFBEB),
-                            borderRadius: AppRadius.roundedLg,
-                            border: Border.all(
-                              color: reviewStatus == 'approved'
-                                  ? const Color(0xFFA7F3D0)
-                                  : reviewStatus == 'revision'
-                                  ? const Color(0xFFFECACA)
-                                  : const Color(0xFFFDE68A),
                             ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    reviewStatus == 'approved'
-                                        ? Icons.verified_rounded
-                                        : reviewStatus == 'revision'
-                                        ? Icons.assignment_return_rounded
-                                        : Icons.hourglass_top_rounded,
-                                    size: 20,
-                                    color: reviewStatus == 'approved'
-                                        ? AppColors.success
-                                        : reviewStatus == 'revision'
-                                        ? AppColors.error
-                                        : AppColors.warning,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      reviewStatus == 'approved'
-                                          ? 'Tugas Tervalidasi (Valid)'
-                                          : reviewStatus == 'revision'
-                                          ? 'Perlu Revisi dari Manager'
-                                          : 'Menunggu Validasi Manager',
-                                      style: AppTextStyles.cardTitle.copyWith(
-                                        fontSize: 13,
-                                        color: reviewStatus == 'approved'
-                                            ? const Color(0xFF065F46)
-                                            : reviewStatus == 'revision'
-                                            ? const Color(0xFF991B1B)
-                                            : const Color(0xFF92400E),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (reviewNote != null &&
-                                  reviewNote.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.8),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    'Catatan Manager: "$reviewNote"',
-                                    style: AppTextStyles.cardSubtitle.copyWith(
-                                      fontSize: 12,
-                                      color: AppColors.textPrimary,
-                                    ),
+                            const SizedBox(height: 16),
+
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.access_time_rounded,
+                                  color: AppColors.textPrimary,
+                                  size: 19,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Due date',
+                                  style: AppTextStyles.sectionTitle.copyWith(
+                                    fontSize: 15,
                                   ),
                                 ),
                               ],
-                              if (isManager &&
-                                  (reviewStatus == 'pending_review' ||
-                                      (task['isDone'] == true &&
-                                          reviewStatus != 'approved'))) ...[
-                                const SizedBox(height: 12),
+                            ),
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: () {
+                                if (isLockedForMember) {
+                                  _showLockedSnackBar();
+                                  return;
+                                }
+                                _showDueDateDialog(task);
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 13,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isOverdue
+                                      ? AppColors.priorityHighBg
+                                      : AppColors.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 18,
+                                      color: isOverdue
+                                          ? AppColors.error
+                                          : AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        dueDateDisplay.isNotEmpty
+                                            ? dueDateDisplay
+                                            : 'Pilih tenggat waktu',
+                                        style: AppTextStyles.cardTitle.copyWith(
+                                          fontSize: 14,
+                                          color: isOverdue
+                                              ? AppColors.error
+                                              : (dueDateDisplay.isNotEmpty
+                                                    ? AppColors.textPrimary
+                                                    : AppColors.textMuted),
+                                          fontWeight: isOverdue
+                                              ? FontWeight.bold
+                                              : FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 20,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+
+                            // 7. LAMPIRAN
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
                                 Row(
                                   children: [
-                                    Expanded(
-                                      child: OutlinedButton.icon(
-                                        onPressed: _showRevisionDialog,
-                                        icon: const Icon(
-                                          Icons.edit_note_rounded,
-                                          size: 18,
+                                    Icon(
+                                      Icons.attach_file_rounded,
+                                      size: 20,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Lampiran',
+                                      style: AppTextStyles.sectionTitle,
+                                    ),
+                                  ],
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.add_rounded, size: 22),
+                                  color: AppColors.primary,
+                                  onPressed: () {
+                                    if (isLockedForMember) {
+                                      _showLockedSnackBar();
+                                      return;
+                                    }
+                                    _showAttachmentBottomSheet();
+                                  },
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            UploadProgressCard(
+                              status: _uploadStatus,
+                              progress: _uploadProgress,
+                              fileName: _uploadingFileName,
+                              errorMessage: _uploadErrorMsg,
+                            ),
+                            if (attachments.isEmpty)
+                              Text(
+                                'Belum ada lampiran.',
+                                style: AppTextStyles.cardSubtitle,
+                              )
+                            else
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                physics: const BouncingScrollPhysics(),
+                                child: Row(
+                                  children: attachments.map((att) {
+                                    return Padding(
+                                      padding: const EdgeInsets.only(right: 12),
+                                      child: _buildAttachmentCard(
+                                        Map<String, dynamic>.from(att as Map),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ),
+                            const SizedBox(height: 22),
+
+                            // 8. SUBTASK
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.checklist_rounded,
+                                      size: 20,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Subtask',
+                                      style: AppTextStyles.sectionTitle,
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  '$completedSubtasks/${subtasks.length} selesai',
+                                  style: AppTextStyles.cardSubtitle,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ...List.generate(subtasks.length, (index) {
+                              final item = subtasks[index];
+                              final isDone = item['isDone'] == true;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Row(
+                                  children: [
+                                    GestureDetector(
+                                      onTap: isLockedForMember
+                                          ? _showLockedSnackBar
+                                          : () => AppDataController.instance
+                                                .toggleSubtask(
+                                                  widget.taskId,
+                                                  index,
+                                                ),
+                                      child: Container(
+                                        width: 22,
+                                        height: 22,
+                                        decoration: BoxDecoration(
+                                          color: isDone
+                                              ? AppColors.primary
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          border: Border.all(
+                                            color: isDone
+                                                ? AppColors.primary
+                                                : AppColors.border,
+                                            width: 1.6,
+                                          ),
                                         ),
-                                        label: const Text(
-                                          'Revisi',
-                                          style: TextStyle(
-                                            fontSize: 12,
+                                        child: isDone
+                                            ? const Icon(
+                                                Icons.check_rounded,
+                                                size: 15,
+                                                color: Colors.white,
+                                              )
+                                            : null,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        item['title'] ?? '',
+                                        style: AppTextStyles.cardTitle.copyWith(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.normal,
+                                          decoration: isDone
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                          color: isDone
+                                              ? AppColors.textMuted
+                                              : AppColors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                      ),
+                                      color: AppColors.textMuted,
+                                      onPressed: isLockedForMember
+                                          ? _showLockedSnackBar
+                                          : () {
+                                              AppDataController.instance
+                                                  .deleteSubtask(
+                                                    widget.taskId,
+                                                    index,
+                                                  );
+                                            },
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                            Row(
+                              children: [
+                                InkWell(
+                                  onTap: isLockedForMember
+                                      ? _showLockedSnackBar
+                                      : _addSubtask,
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(4.0),
+                                    child: Icon(
+                                      Icons.add_rounded,
+                                      size: 22,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _subtaskCtrl,
+                                    focusNode: _subtaskFocusNode,
+                                    enabled: !isLockedForMember,
+                                    decoration: InputDecoration(
+                                      hintText: isLockedForMember
+                                          ? 'Subtask terkunci (melewati deadline)'
+                                          : 'Tambah subtask...',
+                                      hintStyle: AppTextStyles.cardSubtitle
+                                          .copyWith(fontSize: 13.5),
+                                      filled: true,
+                                      fillColor: AppColors.surfaceMuted,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 12,
+                                          ),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                      isDense: true,
+                                    ),
+                                    style: AppTextStyles.inputText.copyWith(
+                                      fontSize: 14,
+                                    ),
+                                    onSubmitted: (_) => _addSubtask(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 22),
+
+                            // 9. ANGGOTA DITUGASKAN
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.person_outline_rounded,
+                                      size: 20,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Anggota Ditugaskan',
+                                      style: AppTextStyles.sectionTitle,
+                                    ),
+                                  ],
+                                ),
+                                if (isManager)
+                                  TextButton.icon(
+                                    onPressed: () => _showAssignMembersModal(
+                                      task,
+                                      boardMembers,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.person_add_alt_1_rounded,
+                                      size: 16,
+                                      color: AppColors.primary,
+                                    ),
+                                    label: const Text(
+                                      'Atur',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            if ((task['members'] as List? ?? []).isEmpty)
+                              Text(
+                                isManager
+                                    ? 'Belum ada anggota ditugaskan. Ketuk "Atur" untuk memilih anggota.'
+                                    : 'Belum ada anggota ditugaskan pada tugas ini.',
+                                style: AppTextStyles.cardSubtitle,
+                              )
+                            else
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: (task['members'] as List).map((m) {
+                                  final name =
+                                      m['name']?.toString() ?? 'Anggota';
+                                  final colorVal = m['color'] is int
+                                      ? m['color'] as int
+                                      : 0xFF00A896;
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primarySurface,
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: AppColors.primary.withOpacity(
+                                          0.35,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CircleAvatar(
+                                          radius: 12,
+                                          backgroundColor: Color(colorVal),
+                                          child: Text(
+                                            _getInitials(name),
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          name,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.primary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            const SizedBox(height: 22),
+
+                            // 10. DAFTAR KOMENTAR
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                  size: 20,
+                                  color: AppColors.textPrimary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Komentar',
+                                  style: AppTextStyles.sectionTitle,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (comments.isEmpty)
+                              Text(
+                                'Belum ada komentar.',
+                                style: AppTextStyles.cardSubtitle,
+                              )
+                            else
+                              ...comments.map((comment) {
+                                final authorName =
+                                    comment['author']?.toString() ?? 'Unknown';
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: AppColors.borderLight,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 16,
+                                        backgroundColor: AppColors.primary,
+                                        child: Text(
+                                          _getInitials(authorName),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: AppColors.error,
-                                          side: const BorderSide(
-                                            color: AppColors.error,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              10,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment
+                                                      .spaceBetween,
+                                              children: [
+                                                Text(
+                                                  authorName,
+                                                  style: AppTextStyles.cardTitle
+                                                      .copyWith(fontSize: 13),
+                                                ),
+                                                Text(
+                                                  comment['time'] ?? '',
+                                                  style: AppTextStyles
+                                                      .cardSubtitle
+                                                      .copyWith(fontSize: 10.5),
+                                                ),
+                                              ],
                                             ),
-                                          ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              comment['text'] ?? '',
+                                              style: AppTextStyles.inputText
+                                                  .copyWith(fontSize: 13),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            const SizedBox(height: 12),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // 11. INPUT KOMENTAR BAWAH (AMAN DARI BAR NAVIGASI HP)
+                    // Disembunyikan saat pengguna mengisi subtask supaya
+                    // keyboard tidak mendorong composer naik menutupi kolom
+                    // subtask.
+                    if (!isEditingSubtask)
+                      SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            6,
+                            16,
+                            bottomInset > 0
+                                ? 8
+                                : (systemNavPadding > 0 ? 8 : 14),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_commentMentionQuery != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: MentionSuggestionBox(
+                                    members: boardMembers,
+                                    query: _commentMentionQuery!,
+                                    currentUserId:
+                                        currentUser['id']?.toString() ?? '',
+                                    onSelectMember: (name) {
+                                      MentionHelper.insertMention(
+                                        _commentCtrl,
+                                        name,
+                                      );
+                                      setState(
+                                        () => _commentMentionQuery = null,
+                                      );
+                                    },
+                                  ),
+                                ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: AppColors.borderLight,
+                                  ),
+                                  boxShadow: [AppShadows.card],
+                                ),
+                                child: Row(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 16,
+                                      backgroundColor: myAvatarColor,
+                                      child: Text(
+                                        myInitials,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.bold,
                                         ),
                                       ),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: ElevatedButton.icon(
-                                        onPressed: () async {
-                                          await AppDataController.instance
-                                              .reviewTaskDecision(
-                                                taskId: widget.taskId,
-                                                isApproved: true,
-                                              );
-                                          if (mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                                  const SnackBar(
-                                                    content: Text(
-                                                      'Tugas disetujui sebagai Valid',
-                                                    ),
-                                                    backgroundColor:
-                                                        AppColors.success,
-                                                  ),
-                                                );
-                                          }
-                                        },
-                                        icon: const Icon(
-                                          Icons.check_circle_outline_rounded,
-                                          size: 18,
-                                          color: Colors.white,
+                                      child: TextField(
+                                        controller: _commentCtrl,
+                                        style: AppTextStyles.inputText.copyWith(
+                                          fontSize: 13.5,
                                         ),
-                                        label: const Text(
-                                          'Setujui (Valid)',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.success,
-                                          elevation: 0,
-                                          shape: RoundedRectangleBorder(
+                                        decoration: InputDecoration(
+                                          hintText: 'Tulis komentar...',
+                                          hintStyle: AppTextStyles.cardSubtitle
+                                              .copyWith(fontSize: 13),
+                                          isDense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 14,
+                                                vertical: 10,
+                                              ),
+                                          filled: true,
+                                          fillColor: AppColors.surfaceMuted,
+                                          border: OutlineInputBorder(
                                             borderRadius: BorderRadius.circular(
-                                              10,
+                                              14,
                                             ),
+                                            borderSide: BorderSide.none,
                                           ),
                                         ),
+                                        onSubmitted: (_) => _addComment(),
                                       ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.send_rounded,
+                                        size: 20,
+                                      ),
+                                      color: AppColors.primary,
+                                      onPressed: _addComment,
                                     ),
                                   ],
                                 ),
-                              ],
-                              if (!isManager && reviewStatus == 'revision') ...[
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton.icon(
-                                    onPressed: isLockedForMember
-                                        ? _showLockedSnackBar
-                                        : () async {
-                                            await AppDataController.instance
-                                                .submitTaskForReview(
-                                                  widget.taskId,
-                                                );
-                                            if (mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    const SnackBar(
-                                                      content: Text(
-                                                        'Revisi dikirim ulang untuk validasi Manager',
-                                                      ),
-                                                      backgroundColor:
-                                                          AppColors.primary,
-                                                    ),
-                                                  );
-                                            }
-                                          },
-                                    icon: const Icon(
-                                      Icons.send_rounded,
-                                      size: 16,
-                                      color: Colors.white,
-                                    ),
-                                    label: const Text(
-                                      'Kirim Ulang Hasil Revisi',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: AppColors.primary,
-                                      elevation: 0,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                      ],
-
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.description_outlined,
-                            size: 20,
-                            color: AppColors.textPrimary,
-                          ),
-                          const SizedBox(width: 8),
-                          Text('Deskripsi', style: AppTextStyles.sectionTitle),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _descCtrl,
-                        focusNode: _descFocusNode,
-                        readOnly: isLockedForMember,
-                        maxLines: 4,
-                        style: AppTextStyles.inputText.copyWith(
-                          fontSize: 13,
-                          height: 1.5,
-                          color: AppColors.textSecondary,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Tulis deskripsi...',
-                          border: OutlineInputBorder(
-                            borderRadius: AppRadius.roundedMd,
-                            borderSide: BorderSide.none,
-                          ),
-                          filled: true,
-                          fillColor: AppColors.surface,
-                        ),
-                      ),
-
-                      if (_isEditingDesc && !isLockedForMember) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            InkWell(
-                              onTap: _saveDescription,
-                              borderRadius: BorderRadius.circular(20),
-                              child: Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: Colors.green.shade50,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.green,
-                                    width: 1.5,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.check,
-                                  color: Colors.green,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            InkWell(
-                              onTap: _cancelDescriptionEdit,
-                              borderRadius: BorderRadius.circular(20),
-                              child: Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: Colors.red.shade50,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.red,
-                                    width: 1.5,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.close,
-                                  color: Colors.red,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: Colors.grey.shade200),
-                          ),
-                        ),
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            Icons.schedule_rounded,
-                            color: AppColors.textPrimary,
-                            size: 20,
-                          ),
-                          title: Text(
-                            'Start date',
-                            style: AppTextStyles.sectionTitle.copyWith(
-                              fontSize: 14,
-                            ),
-                          ),
-                          trailing: startDateDisplay.isNotEmpty
-                              ? Text(
-                                  startDateDisplay,
-                                  style: AppTextStyles.cardSubtitle,
-                                )
-                              : null,
-                          onTap: () {
-                            if (isLockedForMember) {
-                              _showLockedSnackBar();
-                              return;
-                            }
-                            _showStartDateDialog(task);
-                          },
-                        ),
-                      ),
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: Colors.grey.shade200),
-                          ),
-                        ),
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            Icons.access_time_rounded,
-                            color: AppColors.textPrimary,
-                            size: 20,
-                          ),
-                          title: Text(
-                            'Due date',
-                            style: AppTextStyles.sectionTitle.copyWith(
-                              fontSize: 14,
-                            ),
-                          ),
-                          trailing: dueDateDisplay.isNotEmpty
-                              ? Text(
-                                  dueDateDisplay,
-                                  style: AppTextStyles.cardSubtitle.copyWith(
-                                    color: isOverdue ? AppColors.error : null,
-                                    fontWeight: isOverdue
-                                        ? FontWeight.bold
-                                        : null,
-                                  ),
-                                )
-                              : null,
-                          onTap: () {
-                            if (isLockedForMember) {
-                              _showLockedSnackBar();
-                              return;
-                            }
-                            _showDueDateDialog(task);
-                          },
-                        ),
-                      ),
-
-                      const SizedBox(height: 24),
-
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.attach_file_rounded,
-                                size: 20,
-                                color: AppColors.textPrimary,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Lampiran',
-                                style: AppTextStyles.sectionTitle,
                               ),
                             ],
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.add_rounded, size: 20),
-                            color: AppColors.primary,
-                            onPressed: () {
-                              if (isLockedForMember) {
-                                _showLockedSnackBar();
-                                return;
-                              }
-                              _showAttachmentBottomSheet();
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      UploadProgressCard(
-                        status: _uploadStatus,
-                        progress: _uploadProgress,
-                        fileName: _uploadingFileName,
-                        errorMessage: _uploadErrorMsg,
-                      ),
-                      if (attachments.isEmpty)
-                        Text(
-                          'Belum ada lampiran.',
-                          style: AppTextStyles.cardSubtitle,
-                        )
-                      else
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
-                          child: Row(
-                            children: attachments.map((att) {
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 12),
-                                child: _buildAttachmentCard(
-                                  Map<String, dynamic>.from(att as Map),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ),
-                      const SizedBox(height: 24),
-
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.checklist_rounded,
-                                size: 20,
-                                color: AppColors.textPrimary,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Subtask',
-                                style: AppTextStyles.sectionTitle,
-                              ),
-                            ],
-                          ),
-                          Text(
-                            '$completedSubtasks/${subtasks.length} selesai',
-                            style: AppTextStyles.cardSubtitle,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      ...List.generate(subtasks.length, (index) {
-                        final item = subtasks[index];
-                        final isDone = item['isDone'] as bool;
-                        return CheckboxListTile(
-                          value: isDone,
-                          activeColor: AppColors.primary,
-                          checkColor: Colors.white,
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          visualDensity: VisualDensity.compact,
-                          secondary: IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                            color: AppColors.textMuted,
-                            onPressed: isLockedForMember
-                                ? _showLockedSnackBar
-                                : () {
-                                    AppDataController.instance.deleteSubtask(
-                                      widget.taskId,
-                                      index,
-                                    );
-                                  },
-                          ),
-                          title: Text(
-                            item['title'],
-                            style: AppTextStyles.cardTitle.copyWith(
-                              fontSize: 14,
-                              fontWeight: FontWeight.normal,
-                              decoration: isDone
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                              color: isDone
-                                  ? AppColors.textMuted
-                                  : AppColors.textPrimary,
-                            ),
-                          ),
-                          onChanged: isLockedForMember
-                              ? null
-                              : (_) => AppDataController.instance.toggleSubtask(
-                                  widget.taskId,
-                                  index,
-                                ),
-                        );
-                      }),
-                      Row(
-                        children: [
-                          InkWell(
-                            onTap: isLockedForMember
-                                ? _showLockedSnackBar
-                                : _addSubtask,
-                            borderRadius: BorderRadius.circular(12),
-                            child: Padding(
-                              padding: const EdgeInsets.all(4.0),
-                              child: Icon(
-                                Icons.add_rounded,
-                                size: 20,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _subtaskCtrl,
-                              enabled: !isLockedForMember,
-                              decoration: InputDecoration(
-                                hintText: isLockedForMember
-                                    ? 'Subtask terkunci (melewati deadline)'
-                                    : 'Tambah subtask...',
-                                hintStyle: AppTextStyles.cardSubtitle,
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                              style: AppTextStyles.inputText.copyWith(
-                                fontSize: 14,
-                              ),
-                              onSubmitted: (_) => _addSubtask(),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.person_outline_rounded,
-                                size: 20,
-                                color: AppColors.textPrimary,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Anggota Ditugaskan',
-                                style: AppTextStyles.sectionTitle,
-                              ),
-                            ],
-                          ),
-                          if (isManager)
-                            TextButton.icon(
-                              onPressed: () =>
-                                  _showAssignMembersModal(task, boardMembers),
-                              icon: const Icon(
-                                Icons.person_add_alt_1_rounded,
-                                size: 16,
-                                color: AppColors.primary,
-                              ),
-                              label: const Text(
-                                'Atur',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if ((task['members'] as List? ?? []).isEmpty)
-                        Text(
-                          isManager
-                              ? 'Belum ada anggota ditugaskan. Ketuk "Atur" untuk memilih anggota.'
-                              : 'Belum ada anggota ditugaskan pada tugas ini.',
-                          style: AppTextStyles.cardSubtitle,
-                        )
-                      else
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: (task['members'] as List).map((m) {
-                            final name = m['name']?.toString() ?? 'Anggota';
-                            final colorVal = m['color'] is int
-                                ? m['color'] as int
-                                : 0xFF00A896;
-                            return Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Color(colorVal).withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: Color(colorVal).withOpacity(0.4),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  CircleAvatar(
-                                    radius: 10,
-                                    backgroundColor: Color(colorVal),
-                                    child: Text(
-                                      _getInitials(name),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    name,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(colorVal),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      const SizedBox(height: 24),
-
-                      Text('Komentar', style: AppTextStyles.sectionTitle),
-                      const SizedBox(height: 12),
-                      if (comments.isNotEmpty) ...[
-                        ...comments.map((comment) {
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: AppRadius.roundedLg,
-                              border: Border.all(color: AppColors.borderLight),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      comment['author'] ?? 'Unknown',
-                                      style: AppTextStyles.cardTitle.copyWith(
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    Text(
-                                      comment['time'] ?? '',
-                                      style: AppTextStyles.cardSubtitle
-                                          .copyWith(fontSize: 10),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  comment['text'] ?? '',
-                                  style: AppTextStyles.inputText.copyWith(
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                      const SizedBox(height: 12),
-
-                      if (_commentMentionQuery != null)
-                        MentionSuggestionBox(
-                          members: boardMembers,
-                          query: _commentMentionQuery!,
-                          currentUserId: currentUser['id']?.toString() ?? '',
-                          onSelectMember: (name) {
-                            MentionHelper.insertMention(_commentCtrl, name);
-                            setState(() => _commentMentionQuery = null);
-                          },
-                        ),
-
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: AppRadius.roundedLg,
-                          border: Border.all(color: AppColors.borderLight),
-                        ),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 14,
-                              backgroundColor: Color(
-                                currentUser['avatarColor'],
-                              ),
-                              child: Text(
-                                currentUser['initials'],
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: _commentCtrl,
-                                style: AppTextStyles.inputText.copyWith(
-                                  fontSize: 13,
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: 'Tulis komentar...',
-                                  hintStyle: AppTextStyles.cardSubtitle,
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                ),
-                                onSubmitted: (_) => _addComment(),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.send_rounded, size: 18),
-                              color: AppColors.primary,
-                              onPressed: _addComment,
-                            ),
-                          ],
                         ),
                       ),
-                      const SizedBox(height: 40),
-                    ],
-                  ),
+                  ],
                 ),
               ),
             ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/app_data.dart';
+import '../services/board_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/top_decor_blob.dart';
 import 'board_screen.dart';
@@ -10,119 +11,262 @@ import 'task_detail_screen.dart';
 class HomeTab extends StatelessWidget {
   HomeTab({super.key});
 
-  void _showJoinBoardDialog(BuildContext context) {
+  void _showJoinOrExploreBoardModal(BuildContext context) {
     final TextEditingController codeCtrl = TextEditingController();
-    showDialog(
+    final myId =
+        AppDataController.instance.currentUserProfile['id']?.toString() ?? '';
+
+    showModalBottomSheet(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: Text(
-            'Gabung Board',
-            style: AppTextStyles.cardTitle.copyWith(fontSize: 18),
-          ),
-          content: TextField(
-            controller: codeCtrl,
-            style: AppTextStyles.inputText,
-            textCapitalization: TextCapitalization.characters,
-            decoration: InputDecoration(
-              hintText: 'Masukkan kode unik board...',
-              hintStyle: AppTextStyles.cardSubtitle,
-              filled: true,
-              fillColor: AppColors.surfaceMuted,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+        final systemNavPadding = MediaQuery.of(ctx).viewPadding.bottom;
+
+        return SafeArea(
+          top: false,
+          child: DefaultTabController(
+            length: 2,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                14,
+                20,
+                bottomInset > 0 ? bottomInset + 16 : systemNavPadding + 20,
               ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text(
-                'Batal',
-                style: TextStyle(
-                  color: Colors.grey,
-                  fontWeight: FontWeight.bold,
+              child: SizedBox(
+                height: 390,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: AppColors.border,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Gabung ke Board',
+                      style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+                    ),
+                    const SizedBox(height: 8),
+                    TabBar(
+                      labelColor: AppColors.primary,
+                      unselectedLabelColor: AppColors.textMuted,
+                      indicatorColor: AppColors.primary,
+                      tabs: const [
+                        Tab(text: 'Pakai Kode'),
+                        Tab(text: 'Board Publik'),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Expanded(
+                      child: TabBarView(
+                        children: [
+                          // TAB 1: INPUT KODE
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Masukkan kode 6 digit. Board Workspace langsung terbuka, sedangkan board Private memerlukan persetujuan Owner.',
+                                style: AppTextStyles.cardSubtitle.copyWith(
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              TextField(
+                                controller: codeCtrl,
+                                style: AppTextStyles.inputText,
+                                textCapitalization:
+                                    TextCapitalization.characters,
+                                decoration: InputDecoration(
+                                  hintText: 'Contoh: TK9X2A',
+                                  filled: true,
+                                  fillColor: AppColors.surfaceMuted,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primary,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onPressed: () async {
+                                    final code = codeCtrl.text.trim();
+                                    if (code.isEmpty) return;
+                                    Navigator.pop(ctx);
+
+                                    final result = await AppDataController
+                                        .instance
+                                        .joinBoardByCode(code);
+                                    if (!context.mounted) return;
+
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(result['message'] ?? ''),
+                                        backgroundColor:
+                                            result['success'] == true
+                                            ? AppColors.primary
+                                            : AppColors.error,
+                                      ),
+                                    );
+                                  },
+                                  child: const Text(
+                                    'Kirim / Gabung',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          // TAB 2: EKSPLORASI BOARD PUBLIK
+                          FutureBuilder<List<dynamic>>(
+                            future: BoardService.fetchPublicBoards(),
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState ==
+                                  ConnectionState.waiting) {
+                                return const Center(
+                                  child: CircularProgressIndicator(),
+                                );
+                              }
+                              final allPublic = snapshot.data ?? [];
+                              final availablePublic = allPublic.where((b) {
+                                final members =
+                                    (b['board_members'] as List?) ?? [];
+                                final alreadyJoined = members.any(
+                                  (m) => m['user_id']?.toString() == myId,
+                                );
+                                return b['created_by']?.toString() != myId &&
+                                    !alreadyJoined;
+                              }).toList();
+
+                              if (availablePublic.isEmpty) {
+                                return Center(
+                                  child: Text(
+                                    'Belum ada board publik baru tersedia.',
+                                    style: AppTextStyles.cardSubtitle,
+                                  ),
+                                );
+                              }
+
+                              return ListView.separated(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                itemCount: availablePublic.length,
+                                separatorBuilder: (_, __) =>
+                                    const Divider(height: 1),
+                                itemBuilder: (context, index) {
+                                  final pb = availablePublic[index];
+                                  final title =
+                                      pb['title']?.toString() ?? 'Public Board';
+                                  final ownerName =
+                                      (pb['profiles'] as Map?)?['name'] ??
+                                      'Manager';
+
+                                  return ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      title,
+                                      style: AppTextStyles.cardTitle.copyWith(
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      'Dibuat oleh $ownerName • Public',
+                                      style: AppTextStyles.cardSubtitle
+                                          .copyWith(fontSize: 11),
+                                    ),
+                                    trailing: ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.primary,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                      ),
+                                      onPressed: () async {
+                                        Navigator.pop(ctx);
+                                        final res = await AppDataController
+                                            .instance
+                                            .joinPublicBoard(
+                                              pb['id'].toString(),
+                                              title,
+                                            );
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(res['message'] ?? ''),
+                                            backgroundColor:
+                                                res['success'] == true
+                                                ? AppColors.primary
+                                                : AppColors.error,
+                                          ),
+                                        );
+                                      },
+                                      child: const Text(
+                                        'Gabung',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-              ),
-              onPressed: () async {
-                final code = codeCtrl.text.trim();
-                if (code.isNotEmpty) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Memeriksa kode board...'),
-                      duration: Duration(seconds: 1),
-                    ),
-                  );
-
-                  final result = await AppDataController.instance.joinBoardByCode(
-                    code,
-                  );
-
-                  if (!context.mounted) return;
-
-                  if (result['success'] == true) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Berhasil bergabung ke Board!'),
-                        backgroundColor: AppColors.primary,
-                      ),
-                    );
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          result['message'] ??
-                              'Kode tidak valid atau Anda sudah bergabung.',
-                        ),
-                        backgroundColor: AppColors.error,
-                      ),
-                    );
-                  }
-                }
-              },
-              child: const Text('Gabung'),
-            ),
-          ],
+          ),
         );
       },
     );
   }
 
-  List _getVisibleBoards(
-    bool isManager,
-    Map<dynamic, dynamic> profile,
-  ) {
+  List _getVisibleBoards(bool isManager, Map profile) {
     final boards = AppDataController.instance.boards;
-    if (isManager) return boards;
-
     final myId = profile['id']?.toString() ?? '';
-    final myName = profile['name']?.toString() ?? '';
 
     return boards.where((b) {
+      final isCreator = myId.isNotEmpty && b['created_by']?.toString() == myId;
       final members = b['members'] as List? ?? [];
-      return members.any(
-        (m) =>
-            (myId.isNotEmpty && m['userId']?.toString() == myId) ||
-            (myName.isNotEmpty && m['name']?.toString() == myName),
+      final isMember = members.any(
+        (m) => myId.isNotEmpty && m['userId']?.toString() == myId,
       );
+      return isCreator || isMember;
     }).toList();
   }
 
-  void _showAllBoardsModal(
-    BuildContext context,
-    List visibleBoards,
-  ) {
+  void _showAllBoardsModal(BuildContext context, List visibleBoards) {
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surface,
@@ -239,10 +383,7 @@ class HomeTab extends StatelessWidget {
     );
   }
 
-  void _showAllActivitiesModal(
-    BuildContext context,
-    List activities,
-  ) {
+  void _showAllActivitiesModal(BuildContext context, List activities) {
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surface,
@@ -328,9 +469,7 @@ class HomeTab extends StatelessWidget {
       if (taskExists) {
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => TaskDetailScreen(taskId: targetId),
-          ),
+          MaterialPageRoute(builder: (_) => TaskDetailScreen(taskId: targetId)),
         );
         return;
       }
@@ -355,6 +494,282 @@ class HomeTab extends StatelessWidget {
     }
   }
 
+  void _showGlobalSearchModal(
+    BuildContext context, {
+    required bool isManager,
+    required Map profile,
+  }) {
+    final TextEditingController searchCtrl = TextEditingController();
+    String query = '';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+        final systemNavPadding = MediaQuery.of(ctx).viewPadding.bottom;
+
+        return StatefulBuilder(
+          builder: (modalContext, setModalState) {
+            final visibleBoards = _getVisibleBoards(isManager, profile);
+            final visibleBoardIds = visibleBoards
+                .map((b) => b['id']?.toString() ?? '')
+                .toSet();
+
+            final q = query.trim().toLowerCase();
+
+            final matchedBoards = visibleBoards.where((b) {
+              if (q.isEmpty) return true;
+              final title = (b['title']?.toString() ?? '').toLowerCase();
+              final desc = (b['desc']?.toString() ?? '').toLowerCase();
+              final code = (b['code']?.toString() ?? '').toLowerCase();
+              return title.contains(q) || desc.contains(q) || code.contains(q);
+            }).toList();
+
+            final matchedTasks = AppDataController.instance.tasks.where((t) {
+              final boardId = t['boardId']?.toString() ?? '';
+              if (!visibleBoardIds.contains(boardId)) return false;
+              if (q.isEmpty) return true;
+              final title = (t['title']?.toString() ?? '').toLowerCase();
+              final desc = (t['desc']?.toString() ?? '').toLowerCase();
+              final listName = (t['listName']?.toString() ?? '').toLowerCase();
+              return title.contains(q) ||
+                  desc.contains(q) ||
+                  listName.contains(q);
+            }).toList();
+
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  14,
+                  20,
+                  bottomInset > 0 ? bottomInset + 12 : systemNavPadding + 16,
+                ),
+                child: SizedBox(
+                  height: MediaQuery.of(context).size.height * 0.72,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: AppColors.border,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Pencarian Global',
+                        style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: searchCtrl,
+                        autofocus: true,
+                        style: AppTextStyles.inputText,
+                        onChanged: (val) => setModalState(() => query = val),
+                        decoration: InputDecoration(
+                          hintText: 'Cari nama board, kode, atau judul task...',
+                          hintStyle: AppTextStyles.cardSubtitle,
+                          prefixIcon: Icon(
+                            Icons.search_rounded,
+                            color: AppColors.primary,
+                          ),
+                          suffixIcon: query.isNotEmpty
+                              ? IconButton(
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    color: AppColors.textMuted,
+                                    size: 20,
+                                  ),
+                                  onPressed: () {
+                                    searchCtrl.clear();
+                                    setModalState(() => query = '');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: AppColors.surfaceMuted,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Expanded(
+                        child: (matchedBoards.isEmpty && matchedTasks.isEmpty)
+                            ? Center(
+                                child: Text(
+                                  'Tidak ditemukan board atau task untuk "$query".',
+                                  textAlign: TextAlign.center,
+                                  style: AppTextStyles.cardSubtitle,
+                                ),
+                              )
+                            : ListView(
+                                physics: const BouncingScrollPhysics(),
+                                children: [
+                                  if (matchedBoards.isNotEmpty) ...[
+                                    Text(
+                                      'Boards (${matchedBoards.length})',
+                                      style: AppTextStyles.sectionTitle
+                                          .copyWith(fontSize: 14),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    ...matchedBoards.map((b) {
+                                      final boardId = b['id'].toString();
+                                      final title =
+                                          b['title']?.toString() ??
+                                          'Untitled Board';
+                                      Color boardColor = AppColors.primary;
+                                      if (b['color'] != null) {
+                                        boardColor = b['color'] is Color
+                                            ? b['color'] as Color
+                                            : Color(b['color'] as int);
+                                      }
+                                      return ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Container(
+                                          padding: const EdgeInsets.all(10),
+                                          decoration: BoxDecoration(
+                                            color: boardColor.withOpacity(0.15),
+                                            borderRadius: AppRadius.roundedMd,
+                                          ),
+                                          child: Icon(
+                                            Icons.folder_rounded,
+                                            color: boardColor,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        title: Text(
+                                          title,
+                                          style: AppTextStyles.cardTitle
+                                              .copyWith(fontSize: 14),
+                                        ),
+                                        subtitle: Text(
+                                          b['privacy']?.toString() ?? 'Private',
+                                          style: AppTextStyles.cardSubtitle
+                                              .copyWith(fontSize: 11),
+                                        ),
+                                        trailing: Icon(
+                                          Icons.chevron_right_rounded,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        onTap: () {
+                                          Navigator.pop(ctx);
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => BoardScreen(
+                                                boardId: boardId,
+                                                boardTitle: title,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      );
+                                    }),
+                                    const SizedBox(height: 16),
+                                  ],
+                                  if (matchedTasks.isNotEmpty) ...[
+                                    Text(
+                                      'Tasks (${matchedTasks.length})',
+                                      style: AppTextStyles.sectionTitle
+                                          .copyWith(fontSize: 14),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    ...matchedTasks.map((t) {
+                                      final taskId = t['id']?.toString() ?? '';
+                                      final title =
+                                          t['title']?.toString() ??
+                                          'Untitled Task';
+                                      final isDone = t['isDone'] == true;
+                                      final board = visibleBoards.firstWhere(
+                                        (b) => b['id'] == t['boardId'],
+                                        orElse: () => {'title': 'Board'},
+                                      );
+                                      return ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Container(
+                                          padding: const EdgeInsets.all(10),
+                                          decoration: BoxDecoration(
+                                            color: isDone
+                                                ? AppColors.success.withOpacity(
+                                                    0.15,
+                                                  )
+                                                : AppColors.primarySurface,
+                                            borderRadius: AppRadius.roundedMd,
+                                          ),
+                                          child: Icon(
+                                            isDone
+                                                ? Icons.check_circle_rounded
+                                                : Icons.task_alt_rounded,
+                                            color: isDone
+                                                ? AppColors.success
+                                                : AppColors.primary,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        title: Text(
+                                          title,
+                                          style: AppTextStyles.cardTitle
+                                              .copyWith(
+                                                fontSize: 14,
+                                                decoration: isDone
+                                                    ? TextDecoration.lineThrough
+                                                    : null,
+                                              ),
+                                        ),
+                                        subtitle: Text(
+                                          '${board['title']} • ${t['listName'] ?? 'To Do'}',
+                                          style: AppTextStyles.cardSubtitle
+                                              .copyWith(fontSize: 11),
+                                        ),
+                                        trailing: Icon(
+                                          Icons.chevron_right_rounded,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        onTap: () {
+                                          Navigator.pop(ctx);
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => TaskDetailScreen(
+                                                taskId: taskId,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      );
+                                    }),
+                                  ],
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isManager =
@@ -373,7 +788,7 @@ class HomeTab extends StatelessWidget {
               ),
             );
           } else {
-            _showJoinBoardDialog(context);
+            _showJoinOrExploreBoardModal(context);
           }
         },
         backgroundColor: AppColors.primary,
@@ -439,16 +854,7 @@ class HomeTab extends StatelessWidget {
                         ),
                         Row(
                           children: [
-                            // Ikon Search dibiarkan dummy sesuai permintaan
-                            IconButton(
-                              icon: Icon(
-                                Icons.search_rounded,
-                                color: AppColors.textPrimary,
-                                size: 22,
-                              ),
-                              onPressed: () {},
-                            ),
-                            // Ikon Notifikasi mengarah ke tab Notifications + badge unread
+                            // Notifikasi: badge unread + langsung pindah ke tab Notification
                             ListenableBuilder(
                               listenable: AppDataController.instance,
                               builder: (context, _) {
@@ -457,6 +863,9 @@ class HomeTab extends StatelessWidget {
                                     .notifications
                                     .any((n) => n['isRead'] != true);
                                 return IconButton(
+                                  tooltip: 'Notifikasi',
+                                  onPressed: () => AppDataController.instance
+                                      .switchMainTab(2),
                                   icon: Stack(
                                     clipBehavior: Clip.none,
                                     children: [
@@ -480,12 +889,22 @@ class HomeTab extends StatelessWidget {
                                         ),
                                     ],
                                   ),
-                                  onPressed: () {
-                                    // Indeks 2 = NotificationsTab pada MainNavigationScreen
-                                    AppDataController.instance.switchMainTab(2);
-                                  },
                                 );
                               },
+                            ),
+                            // Pencarian global (satu-satunya ikon search di header)
+                            IconButton(
+                              tooltip: 'Pencarian global',
+                              icon: Icon(
+                                Icons.search_rounded,
+                                color: AppColors.textPrimary,
+                                size: 22,
+                              ),
+                              onPressed: () => _showGlobalSearchModal(
+                                context,
+                                isManager: isManager,
+                                profile: profile,
+                              ),
                             ),
                           ],
                         ),
@@ -494,12 +913,35 @@ class HomeTab extends StatelessWidget {
                     const SizedBox(height: 24),
 
                     // MY BOARDS
-                    _buildSectionHeader(
-                      'My Boards',
-                      onViewAll: () {
-                        final visible = _getVisibleBoards(isManager, profile);
-                        _showAllBoardsModal(context, visible);
-                      },
+                    // MY BOARDS
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildSectionHeader(
+                            'My Boards',
+                            onViewAll: () {
+                              final visible = _getVisibleBoards(
+                                isManager,
+                                profile,
+                              );
+                              _showAllBoardsModal(context, visible);
+                            },
+                          ),
+                        ),
+                        if (isManager) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Gabung / Eksplorasi Board',
+                            icon: const Icon(
+                              Icons.group_add_rounded,
+                              color: AppColors.primary,
+                              size: 20,
+                            ),
+                            onPressed: () =>
+                                _showJoinOrExploreBoardModal(context),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
@@ -552,6 +994,7 @@ class HomeTab extends StatelessWidget {
                                 iconColor:
                                     (b['iconColor'] as Color?) ??
                                     (boardColor ?? AppColors.primary),
+                                coverUrl: b['coverUrl']?.toString() ?? '',
                               );
                             },
                           );
@@ -600,7 +1043,9 @@ class HomeTab extends StatelessWidget {
                         }
                         return Column(
                           children: todayTasks
-                              .map((task) => _buildTaskItem(context, task: task))
+                              .map(
+                                (task) => _buildTaskItem(context, task: task),
+                              )
                               .toList(),
                         );
                       },
@@ -646,10 +1091,8 @@ class HomeTab extends StatelessWidget {
                         return Column(
                           children: previewActivities
                               .map(
-                                (act) => _buildActivityItem(
-                                  context,
-                                  activity: act,
-                                ),
+                                (act) =>
+                                    _buildActivityItem(context, activity: act),
                               )
                               .toList(),
                         );
@@ -693,7 +1136,10 @@ class HomeTab extends StatelessWidget {
     required IconData icon,
     required Color iconBg,
     required Color iconColor,
+    String coverUrl = '',
   }) {
+    final hasCover = coverUrl.trim().isNotEmpty;
+
     return GestureDetector(
       onTap: () {
         Navigator.push(
@@ -707,40 +1153,74 @@ class HomeTab extends StatelessWidget {
       child: Container(
         width: 130,
         margin: const EdgeInsets.only(right: 12),
-        padding: const EdgeInsets.all(12),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: AppRadius.roundedLg,
           border: Border.all(color: AppColors.borderLight, width: 1.2),
           boxShadow: [AppShadows.card],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: iconBg,
-                borderRadius: AppRadius.roundedMd,
+            if (hasCover)
+              Image.network(
+                coverUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(color: iconBg),
               ),
-              child: Icon(icon, size: 20, color: iconColor),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: AppTextStyles.cardTitle.copyWith(fontSize: 13),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            if (hasCover)
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x00000000), Color(0xB3000000)],
+                  ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  taskCount,
-                  style: AppTextStyles.cardSubtitle.copyWith(fontSize: 11),
-                ),
-              ],
+              ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: hasCover ? const Color(0x33FFFFFF) : iconBg,
+                      borderRadius: AppRadius.roundedMd,
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 20,
+                      color: hasCover ? Colors.white : iconColor,
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: AppTextStyles.cardTitle.copyWith(
+                          fontSize: 13,
+                          color: hasCover ? Colors.white : null,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        taskCount,
+                        style: AppTextStyles.cardSubtitle.copyWith(
+                          fontSize: 11,
+                          color: hasCover ? Colors.white70 : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -767,8 +1247,8 @@ class HomeTab extends StatelessWidget {
     final String dueTimeLabel = (task['dueTime']?.toString() ?? '').trim();
     final String scheduleText =
         (dueTimeLabel.isNotEmpty && dueTimeLabel != 'Waktu')
-            ? '$dueDateLabel • $dueTimeLabel'
-            : dueDateLabel;
+        ? '$dueDateLabel • $dueTimeLabel'
+        : dueDateLabel;
 
     Color priorityBg = AppColors.priorityLowBg;
     Color priorityTextColor = AppColors.priorityLowText;
@@ -784,9 +1264,7 @@ class HomeTab extends StatelessWidget {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => TaskDetailScreen(taskId: taskId),
-          ),
+          MaterialPageRoute(builder: (_) => TaskDetailScreen(taskId: taskId)),
         );
       },
       child: Container(
@@ -901,10 +1379,10 @@ class HomeTab extends StatelessWidget {
     return GestureDetector(
       onTap: hasLink
           ? () => _handleActivityTap(
-                context,
-                activity,
-                closeModalFirst: closeModalFirst,
-              )
+              context,
+              activity,
+              closeModalFirst: closeModalFirst,
+            )
           : null,
       child: Container(
         margin: const EdgeInsets.only(bottom: 8),

@@ -65,7 +65,7 @@ class AboutScreen extends StatelessWidget {
                   _buildListRow(
                     Icons.check_circle_outline_rounded,
                     'Versi Aplikasi',
-                    'v1.0.0',
+                    'v1.1.0',
                   ),
                   Divider(height: 1, color: AppColors.borderLight),
                   _buildListRow(
