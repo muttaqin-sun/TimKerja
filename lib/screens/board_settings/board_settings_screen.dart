@@ -79,8 +79,9 @@ class _BoardSettingsScreenState extends State<BoardSettingsScreen>
           },
         );
 
-        final bool isManager =
-            AppDataController.instance.currentUserRole == 'Pembuat Board';
+        final bool isManager = AppDataController.instance.canManageBoard(
+          widget.boardId,
+        );
 
         return Scaffold(
           backgroundColor: AppColors.background,

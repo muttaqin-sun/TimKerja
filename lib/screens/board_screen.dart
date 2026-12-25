@@ -594,13 +594,9 @@ class _BoardScreenState extends State<BoardScreen> {
           (b) => b['id'] == widget.boardId,
           orElse: () => {'title': widget.boardTitle, 'lists': <String>[]},
         );
-        final String currentUserId =
-            AppDataController.instance.currentUserProfile['id']?.toString() ??
-            '';
-        final bool isManager =
-            AppDataController.instance.currentUserRole == 'Pembuat Board' ||
-            (board['created_by'] != null &&
-                board['created_by'].toString() == currentUserId);
+        final bool isManager = AppDataController.instance.canManageBoard(
+          widget.boardId,
+        );
         final List<String> boardLists = List<String>.from(board['lists'] ?? []);
         final List<String> lockedLists = List<String>.from(
           board['lockedLists'] ?? [],

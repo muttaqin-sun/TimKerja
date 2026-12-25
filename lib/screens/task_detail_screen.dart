@@ -1783,16 +1783,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
             ? "${task['dueDate']} ${task['dueTime'] ?? ''}".trim()
             : "";
 
-        // Cek peran user, status review, dan status overdue
-        final String myUserId = currentUser['id']?.toString() ?? '';
-        final currentMemberMap = boardMembers.firstWhere(
-          (m) => m is Map && m['userId']?.toString() == myUserId,
-          orElse: () => <String, dynamic>{},
+        // Cek peran user per-board, status review, dan status overdue
+        final bool isManager = AppDataController.instance.canManageBoard(
+          task['boardId']?.toString() ?? '',
         );
-        final String myRole = (currentMemberMap['role']?.toString() ?? '')
-            .toLowerCase();
-        final bool isManager =
-            myRole == 'manager' || myRole == 'owner' || myRole == 'admin';
 
         final String reviewStatus = task['reviewStatus']?.toString() ?? 'none';
         final String? reviewNote = task['reviewNote']?.toString();

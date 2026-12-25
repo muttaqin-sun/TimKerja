@@ -68,7 +68,7 @@ class _GeneralTabState extends State<GeneralTab> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Hanya Pembuat Board yang dapat mengubah informasi board.',
+            'Hanya Owner/Manager board yang dapat mengubah informasi board.',
           ),
         ),
       );
@@ -216,7 +216,9 @@ class _GeneralTabState extends State<GeneralTab> {
           Navigator.pop(context);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Hanya Pembuat Board yang dapat mengubah privasi.'),
+              content: Text(
+                'Hanya Owner/Manager board yang dapat mengubah privasi.',
+              ),
             ),
           );
           return;
@@ -279,7 +281,7 @@ class _GeneralTabState extends State<GeneralTab> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$title diatur ke: ${_accessPermissions[key]} (Hanya Pembuat Board yang dapat mengubah).',
+            '$title diatur ke: ${_accessPermissions[key]} (Hanya Owner/Manager board yang dapat mengubah).',
           ),
         ),
       );
@@ -340,7 +342,9 @@ class _GeneralTabState extends State<GeneralTab> {
     if (!widget.isManager) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Hanya Pembuat Board yang dapat menduplikasi board.'),
+          content: Text(
+            'Hanya Owner/Manager board yang dapat menduplikasi board.',
+          ),
         ),
       );
       return;
@@ -728,7 +732,7 @@ class _GeneralTabState extends State<GeneralTab> {
                             : () => ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'Hanya Pembuat Board yang dapat menghapus.',
+                                    'Hanya Owner/Manager board yang dapat menghapus.',
                                   ),
                                 ),
                               ),

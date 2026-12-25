@@ -999,15 +999,8 @@ class AppDataController extends ChangeNotifier {
       orElse: () => <String, dynamic>{},
     );
 
-    // Cek apakah user saat ini adalah Manager
-    final List boardMembers = (board['members'] as List?) ?? [];
-    final me = boardMembers.firstWhere(
-      (m) => m is Map && m['userId']?.toString() == senderId,
-      orElse: () => <String, dynamic>{},
-    );
-    final myRole = (me['role']?.toString() ?? '').toLowerCase();
-    final bool isManager =
-        myRole == 'manager' || myRole == 'owner' || myRole == 'admin';
+    // Cek apakah user saat ini adalah Manager/Owner/Admin di board ini
+    final bool isManager = canManageBoard(boardId);
 
     final String nextReviewStatus = isManager ? 'approved' : 'pending_review';
 
@@ -1210,23 +1203,9 @@ class AppDataController extends ChangeNotifier {
     if (task.isEmpty) return false;
 
     final String boardId = task['boardId']?.toString() ?? '';
-    final String myId = currentUserProfile['id']?.toString() ?? '';
-    final board = boards.firstWhere(
-      (b) => b['id'].toString() == boardId,
-      orElse: () => <String, dynamic>{},
-    );
 
-    final List boardMembers = (board['members'] as List?) ?? [];
-    final me = boardMembers.firstWhere(
-      (m) => m is Map && m['userId']?.toString() == myId,
-      orElse: () => <String, dynamic>{},
-    );
-    final role = (me['role']?.toString() ?? '').toLowerCase();
-    final bool isManager =
-        role == 'manager' || role == 'owner' || role == 'admin';
-
-    // Manager selalu memiliki akses penuh (termasuk memperpanjang deadline)
-    if (isManager) return true;
+    // Manager/Owner/Admin board selalu memiliki akses penuh (termasuk memperpanjang deadline)
+    if (canManageBoard(boardId)) return true;
 
     // Member biasa terkunci jika tugas sudah melewati tenggat waktu
     return !isTaskOverdue(task);
@@ -1364,10 +1343,12 @@ class AppDataController extends ChangeNotifier {
     return false;
   }
 
-  /// Mengecek apakah user aktif adalah Owner/Manager di board spesifik ini
+  /// Mengecek apakah user aktif adalah Owner/Manager/Admin di board spesifik ini.
+  /// Ini satu-satunya sumber otorisasi UI per-board; role global akun hanya
+  /// dipakai untuk kapabilitas lintas-board seperti membuat board baru.
   bool canManageBoard(String boardId) {
     final myId = currentUserProfile['id']?.toString() ?? '';
-    if (myId.isEmpty) return false;
+    if (myId.isEmpty || boardId.isEmpty) return false;
 
     final board = boards.firstWhere(
       (b) => b['id']?.toString() == boardId,
@@ -1378,11 +1359,12 @@ class AppDataController extends ChangeNotifier {
     if (board['created_by']?.toString() == myId) return true;
 
     final members = (board['members'] as List?) ?? [];
-    return members.any(
-      (m) =>
-          m['userId']?.toString() == myId &&
-          (m['role'] == 'Owner' || m['role'] == 'Manager'),
-    );
+    return members.any((m) {
+      if (m is! Map) return false;
+      final role = (m['role']?.toString() ?? '').toLowerCase();
+      return m['userId']?.toString() == myId &&
+          (role == 'owner' || role == 'manager' || role == 'admin');
+    });
   }
 
   /// Bergabung menggunakan kode (Workspace = langsung masuk, Private = pending approval Owner)

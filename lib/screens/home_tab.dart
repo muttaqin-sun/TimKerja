@@ -252,7 +252,7 @@ class HomeTab extends StatelessWidget {
     );
   }
 
-  List _getVisibleBoards(bool isManager, Map profile) {
+  List _getVisibleBoards(Map profile) {
     final boards = AppDataController.instance.boards;
     final myId = profile['id']?.toString() ?? '';
 
@@ -494,11 +494,7 @@ class HomeTab extends StatelessWidget {
     }
   }
 
-  void _showGlobalSearchModal(
-    BuildContext context, {
-    required bool isManager,
-    required Map profile,
-  }) {
+  void _showGlobalSearchModal(BuildContext context, {required Map profile}) {
     final TextEditingController searchCtrl = TextEditingController();
     String query = '';
 
@@ -515,7 +511,7 @@ class HomeTab extends StatelessWidget {
 
         return StatefulBuilder(
           builder: (modalContext, setModalState) {
-            final visibleBoards = _getVisibleBoards(isManager, profile);
+            final visibleBoards = _getVisibleBoards(profile);
             final visibleBoardIds = visibleBoards
                 .map((b) => b['id']?.toString() ?? '')
                 .toSet();
@@ -772,7 +768,9 @@ class HomeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isManager =
+    // Role global akun hanya menentukan kapabilitas membuat board baru.
+    // Hak mengelola board tertentu selalu dicek lewat `canManageBoard(boardId)`.
+    final bool canCreateBoard =
         AppDataController.instance.currentUserRole == 'Pembuat Board';
     final profile = AppDataController.instance.currentUserProfile;
 
@@ -780,7 +778,7 @@ class HomeTab extends StatelessWidget {
       backgroundColor: AppColors.background,
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          if (isManager) {
+          if (canCreateBoard) {
             Navigator.push(
               context,
               MaterialPageRoute(
@@ -795,7 +793,7 @@ class HomeTab extends StatelessWidget {
         elevation: 3,
         shape: const CircleBorder(),
         child: Icon(
-          isManager ? Icons.add : Icons.group_add_rounded,
+          canCreateBoard ? Icons.add : Icons.group_add_rounded,
           color: AppColors.textLight,
           size: 26,
         ),
@@ -902,7 +900,6 @@ class HomeTab extends StatelessWidget {
                               ),
                               onPressed: () => _showGlobalSearchModal(
                                 context,
-                                isManager: isManager,
                                 profile: profile,
                               ),
                             ),
@@ -920,15 +917,12 @@ class HomeTab extends StatelessWidget {
                           child: _buildSectionHeader(
                             'My Boards',
                             onViewAll: () {
-                              final visible = _getVisibleBoards(
-                                isManager,
-                                profile,
-                              );
+                              final visible = _getVisibleBoards(profile);
                               _showAllBoardsModal(context, visible);
                             },
                           ),
                         ),
-                        if (isManager) ...[
+                        if (canCreateBoard) ...[
                           const SizedBox(width: 8),
                           IconButton(
                             tooltip: 'Gabung / Eksplorasi Board',
@@ -949,15 +943,12 @@ class HomeTab extends StatelessWidget {
                       child: ListenableBuilder(
                         listenable: AppDataController.instance,
                         builder: (context, _) {
-                          final visibleBoards = _getVisibleBoards(
-                            isManager,
-                            profile,
-                          );
+                          final visibleBoards = _getVisibleBoards(profile);
 
                           if (visibleBoards.isEmpty) {
                             return Center(
                               child: Text(
-                                isManager
+                                canCreateBoard
                                     ? 'Belum ada board. Buat baru!'
                                     : 'Anda belum bergabung ke board manapun.',
                                 style: AppTextStyles.cardSubtitle,
@@ -1015,10 +1006,9 @@ class HomeTab extends StatelessWidget {
                     ListenableBuilder(
                       listenable: AppDataController.instance,
                       builder: (context, _) {
-                        final visibleBoardIds = _getVisibleBoards(
-                          isManager,
-                          profile,
-                        ).map((b) => b['id']?.toString() ?? '').toSet();
+                        final visibleBoardIds = _getVisibleBoards(profile)
+                            .map((b) => b['id']?.toString() ?? '')
+                            .toSet();
 
                         final todayTasks = AppDataController.instance
                             .getTodayTasks(visibleBoardIds: visibleBoardIds);

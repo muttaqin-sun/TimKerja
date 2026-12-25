@@ -563,7 +563,7 @@ class _ListsTabState extends State<ListsTab> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'Hanya Pembuat Board yang dapat mengelola list.',
+                                    'Hanya Owner/Manager board yang dapat mengelola list.',
                                   ),
                                 ),
                               );
