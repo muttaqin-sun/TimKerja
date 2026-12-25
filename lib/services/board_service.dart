@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../main.dart';
 
 class BoardService {
@@ -16,13 +20,17 @@ class BoardService {
           .eq('user_id', userId);
 
       final List<dynamic> memberList = memberRows as List<dynamic>;
-      final memberBoardIds = memberList.map((m) => m['board_id'].toString()).toSet();
+      final memberBoardIds = memberList
+          .map((m) => m['board_id'].toString())
+          .toSet();
 
       // 2. Query tabel boards
       // Ambil board tempat user menjadi creator ATAU anggota
       var query = supabase
           .from('boards')
-          .select('*, profiles!boards_created_by_fkey(name, email, avatar_url), board_members(user_id, role, profiles(name, avatar_color)), board_lists(*), tasks(id)')
+          .select(
+            '*, profiles!boards_created_by_fkey(name, email, avatar_url), board_members(user_id, role, status, profiles(name, avatar_color)), board_lists(*), tasks(id)',
+          )
           .order('created_at', ascending: false);
 
       final List<dynamic> allBoardsData = await query;
@@ -64,6 +72,7 @@ class BoardService {
     required int color,
     required String privacy,
     required String userId,
+    String? coverUrl,
   }) async {
     try {
       final res = await supabase
@@ -89,9 +98,65 @@ class BoardService {
         });
       } catch (_) {}
 
+      // Simpan cover secara terpisah agar pembuatan board tetap berhasil
+      // meskipun kolom `cover_url` belum tersedia di database.
+      if (coverUrl != null && coverUrl.isNotEmpty) {
+        try {
+          await supabase
+              .from('boards')
+              .update({'cover_url': coverUrl})
+              .eq('id', boardId);
+          res['cover_url'] = coverUrl;
+        } catch (_) {}
+      }
+
       return Map<String, dynamic>.from(res);
     } catch (e) {
       return null;
+    }
+  }
+
+  /// Unggah gambar cover board ke bucket publik `board-covers`.
+  static Future<String?> uploadBoardCover({
+    required String userId,
+    required Uint8List bytes,
+    required String extension,
+  }) async {
+    try {
+      final safeExt = extension
+          .replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')
+          .toLowerCase();
+      final ext = safeExt.isEmpty ? 'jpg' : safeExt;
+      final fileName =
+          '$userId/cover_${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+      await supabase.storage
+          .from('board-covers')
+          .uploadBinary(
+            fileName,
+            bytes,
+            fileOptions: const FileOptions(upsert: true),
+          );
+
+      return supabase.storage.from('board-covers').getPublicUrl(fileName);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Mengambil daftar board berstatus 'Public' untuk fitur eksplorasi tanpa kode
+  static Future<List<Map<String, dynamic>>> fetchPublicBoards() async {
+    try {
+      final res = await supabase
+          .from('boards')
+          .select(
+            '*, profiles:created_by(name), board_members(user_id, status)',
+          )
+          .eq('privacy', 'Public')
+          .order('created_at', ascending: false);
+      return List<Map<String, dynamic>>.from(res);
+    } catch (e) {
+      return [];
     }
   }
 
@@ -114,7 +179,12 @@ class BoardService {
         return {'success': false, 'message': 'Kode board tidak ditemukan.'};
       }
 
-      final boardId = boardRes['id'];
+      final String boardId = boardRes['id'].toString();
+      final String privacy = boardRes['privacy']?.toString() ?? 'Private';
+
+      if (boardRes['created_by']?.toString() == userId) {
+        return {'success': false, 'message': 'Anda adalah pembuat board ini.'};
+      }
 
       // Cek apakah user sudah terdaftar di board tersebut
       final existingMember = await supabase
@@ -125,19 +195,102 @@ class BoardService {
           .maybeSingle();
 
       if (existingMember != null) {
-        return {'success': false, 'message': 'Anda sudah terdaftar di board ini.'};
+        final currentStatus =
+            existingMember['status']?.toString() ?? 'approved';
+        if (currentStatus == 'pending') {
+          return {
+            'success': false,
+            'message':
+                'Permintaan bergabung Anda masih menunggu persetujuan Owner.',
+          };
+        }
+        return {
+          'success': false,
+          'message': 'Anda sudah tergabung di board ini.',
+        };
       }
+
+      // Tentukan status berdasarkan visibilitas board
+      final bool isPrivate = privacy == 'Private';
+      final String initialStatus = isPrivate ? 'pending' : 'approved';
 
       // Tambahkan user sebagai member
       await supabase.from('board_members').insert({
         'board_id': boardId,
         'user_id': userId,
         'role': 'Member',
+        'status': initialStatus,
       });
 
-      return {'success': true, 'board': boardRes};
+      return {
+        'success': true,
+        'pending': isPrivate,
+        'boardId': boardId,
+        'boardTitle': boardRes['title']?.toString() ?? 'Board',
+        'ownerId': boardRes['created_by']?.toString() ?? '',
+        'message': isPrivate
+            ? 'Permintaan bergabung dikirim! Menunggu persetujuan Owner board.'
+            : 'Berhasil bergabung ke Board!',
+      };
     } catch (e) {
-      return {'success': false, 'message': 'Terjadi kesalahan saat bergabung: $e'};
+      return {'success': false, 'message': 'Gagal memproses permintaan: $e'};
+    }
+  }
+
+  /// Langsung bergabung ke board berstatus 'Public' tanpa memerlukan kode
+  static Future<Map<String, dynamic>> joinPublicBoard({
+    required String boardId,
+    required String userId,
+  }) async {
+    try {
+      final existing = await supabase
+          .from('board_members')
+          .select('id')
+          .eq('board_id', boardId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+      if (existing != null) {
+        return {
+          'success': false,
+          'message': 'Anda sudah tergabung di board ini.',
+        };
+      }
+
+      await supabase.from('board_members').insert({
+        'board_id': boardId,
+        'user_id': userId,
+        'role': 'Member',
+        'status': 'approved',
+      });
+
+      return {
+        'success': true,
+        'message': 'Berhasil bergabung ke Board Publik!',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Gagal bergabung ke board: $e'};
+    }
+  }
+
+  /// Owner menyetujui (approve) atau menolak (reject) permintaan gabung board Private
+  static Future<void> respondJoinRequest({
+    required String boardId,
+    required String userId,
+    required bool approve,
+  }) async {
+    if (approve) {
+      await supabase
+          .from('board_members')
+          .update({'status': 'approved'})
+          .eq('board_id', boardId)
+          .eq('user_id', userId);
+    } else {
+      await supabase
+          .from('board_members')
+          .delete()
+          .eq('board_id', boardId)
+          .eq('user_id', userId);
     }
   }
 
@@ -149,11 +302,10 @@ class BoardService {
     required String privacy,
   }) async {
     try {
-      await supabase.from('boards').update({
-        'title': title,
-        'description': desc,
-        'privacy': privacy,
-      }).eq('id', boardId);
+      await supabase
+          .from('boards')
+          .update({'title': title, 'description': desc, 'privacy': privacy})
+          .eq('id', boardId);
       return true;
     } catch (e) {
       return false;

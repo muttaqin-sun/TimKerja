@@ -59,6 +59,37 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     super.dispose();
   }
 
+  /// Ikon notifikasi dengan titik merah saat ada notifikasi belum dibaca.
+  Widget _buildNotificationIcon(IconData icon) {
+    return ListenableBuilder(
+      listenable: AppDataController.instance,
+      builder: (context, _) {
+        final hasUnread = AppDataController.instance.notifications.any(
+          (n) => n['isRead'] != true,
+        );
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(icon),
+            if (hasUnread)
+              Positioned(
+                top: -2,
+                right: -4,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: AppColors.error,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -105,23 +136,25 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 fontWeight: FontWeight.w500,
                 fontSize: 12,
               ),
-              items: const [
-                BottomNavigationBarItem(
+              items: [
+                const BottomNavigationBarItem(
                   icon: Icon(Icons.home_outlined),
                   activeIcon: Icon(Icons.home_rounded),
                   label: 'Home',
                 ),
-                BottomNavigationBarItem(
+                const BottomNavigationBarItem(
                   icon: Icon(Icons.check_box_outlined),
                   activeIcon: Icon(Icons.check_box_rounded),
                   label: 'Task',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.notifications_outlined),
-                  activeIcon: Icon(Icons.notifications_rounded),
+                  icon: _buildNotificationIcon(Icons.notifications_outlined),
+                  activeIcon: _buildNotificationIcon(
+                    Icons.notifications_rounded,
+                  ),
                   label: 'Notification',
                 ),
-                BottomNavigationBarItem(
+                const BottomNavigationBarItem(
                   icon: Icon(Icons.person_outline_rounded),
                   activeIcon: Icon(Icons.person_rounded),
                   label: 'Profile',

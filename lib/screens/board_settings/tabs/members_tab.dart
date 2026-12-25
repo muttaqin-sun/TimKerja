@@ -483,6 +483,7 @@ class _MembersTabState extends State<MembersTab> {
         final displayedMembers = _showAll
             ? _members
             : _members.take(5).toList();
+        final List pendingMembers = (board['pendingMembers'] as List?) ?? [];
 
         return RefreshIndicator(
           color: AppColors.primary,
@@ -547,6 +548,82 @@ class _MembersTabState extends State<MembersTab> {
                 ),
               ),
               const SizedBox(height: 24),
+
+              if (widget.isManager && pendingMembers.isNotEmpty) ...[
+                Text(
+                  'Permintaan Bergabung (${pendingMembers.length})',
+                  style: AppTextStyles.sectionTitle.copyWith(fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                ...pendingMembers.map((req) {
+                  final reqUserId = req['userId']?.toString() ?? '';
+                  final reqName = req['name']?.toString() ?? 'Pengguna';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: AppRadius.roundedMd,
+                      border: Border.all(
+                        color: AppColors.warning.withOpacity(0.5),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                reqName,
+                                style: AppTextStyles.cardTitle.copyWith(
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                'Ingin bergabung ke board Private ini',
+                                style: AppTextStyles.cardSubtitle.copyWith(
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Tolak',
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: AppColors.error,
+                          ),
+                          onPressed: () =>
+                              AppDataController.instance.respondJoinRequest(
+                                boardId: widget.boardId,
+                                targetUserId: reqUserId,
+                                approve: false,
+                              ),
+                        ),
+                        IconButton(
+                          tooltip: 'Setujui',
+                          icon: const Icon(
+                            Icons.check_circle_rounded,
+                            color: AppColors.success,
+                          ),
+                          onPressed: () =>
+                              AppDataController.instance.respondJoinRequest(
+                                boardId: widget.boardId,
+                                targetUserId: reqUserId,
+                                approve: true,
+                              ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 16),
+              ],
 
               // 2. HEADER DAFTAR ANGGOTA
               Row(

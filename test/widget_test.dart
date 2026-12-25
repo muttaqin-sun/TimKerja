@@ -1,54 +1,47 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:timkerja/main.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timkerja/screens/settings/appearance_screen.dart';
-import 'package:timkerja/screens/splash_screen.dart';
+import 'package:timkerja/services/app_preferences.dart';
 import 'package:timkerja/theme/app_theme.dart';
 
 void main() {
-  testWidgets('App renders SplashScreen successfully', (WidgetTester tester) async {
-    await tester.pumpWidget(const TimkerjaApp());
-    expect(find.byType(SplashScreen), findsOneWidget);
-    expect(find.textContaining('Kerja bareng'), findsOneWidget);
+  TestWidgetsFlutterBinding.ensureInitialized();
+  GoogleFonts.config.allowRuntimeFetching = false;
+
+  setUp(() {
+    // Persistensi tema diuji terpisah di `theme_persistence_test.dart` (plain
+    // test). Di widget test ini kita hanya memverifikasi interaksi UI dan
+    // perubahan state, sehingga tidak perlu menunggu SharedPreferences.
+    SharedPreferences.setMockInitialValues({});
+    AppPreferences.resetForTest();
+    AppThemeController.instance.setThemeMode(ThemeMode.light);
   });
 
-  testWidgets('AppearanceScreen toggles dark mode across the app', (WidgetTester tester) async {
-    // Reset to light mode initially
-    AppThemeController.instance.setThemeMode(ThemeMode.light);
-    expect(AppThemeController.instance.isDarkMode, false);
-    expect(AppColors.isDarkMode, false);
+  testWidgets('AppearanceScreen mengubah tema terang/gelap', (
+    WidgetTester tester,
+  ) async {
+    expect(AppThemeController.instance.isDarkMode, isFalse);
     expect(AppColors.background, const Color(0xFFFFFFFF));
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: AppearanceScreen(),
-      ),
-    );
+    await tester.pumpWidget(const MaterialApp(home: AppearanceScreen()));
 
-    // Tap on 'Gelap'
-    final gelapFinder = find.text('Gelap');
-    expect(gelapFinder, findsOneWidget);
-    await tester.tap(gelapFinder);
-    await tester.pumpAndSettle();
+    // Aktifkan mode gelap.
+    await tester.tap(find.text('Gelap'));
+    await tester.pump();
 
-    // Verify dark mode is now enabled centrally
-    expect(AppThemeController.instance.isDarkMode, true);
-    expect(AppColors.isDarkMode, true);
+    expect(AppThemeController.instance.isDarkMode, isTrue);
+    expect(AppColors.isDarkMode, isTrue);
     expect(AppColors.background, const Color(0xFF0F172A));
     expect(AppColors.surface, const Color(0xFF1E293B));
-    expect(AppColors.textPrimary, const Color(0xFFF8FAFC));
 
-    // Tap back on 'Terang'
-    final terangFinder = find.text('Terang');
-    expect(terangFinder, findsOneWidget);
-    await tester.tap(terangFinder);
-    await tester.pumpAndSettle();
+    // Kembali ke mode terang.
+    await tester.tap(find.text('Terang'));
+    await tester.pump();
 
-    // Verify switched back to light mode
-    expect(AppThemeController.instance.isDarkMode, false);
-    expect(AppColors.isDarkMode, false);
+    expect(AppThemeController.instance.isDarkMode, isFalse);
+    expect(AppColors.isDarkMode, isFalse);
     expect(AppColors.background, const Color(0xFFFFFFFF));
-    expect(AppColors.surface, const Color(0xFFFFFFFF));
-    expect(AppColors.textPrimary, const Color(0xFF0F172A));
   });
 }

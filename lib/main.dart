@@ -6,13 +6,33 @@ import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'screens/main_navigation_screen.dart';
 import 'data/app_data.dart';
+import 'services/app_preferences.dart';
+import 'services/remember_me_storage.dart';
+
+const String supabaseUrl = 'https://fftzlawppqwltagfgtxu.supabase.co';
+const String supabasePublishableKey =
+    'sb_publishable_D7oMJI_u9Q46ogTu_7b0LQ_6ulGzdgx';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Preferensi lokal: tema & pilihan "Ingat saya" harus siap sebelum
+  // Supabase diinisialisasi agar sesi bisa dipulihkan/diabaikan dengan tepat.
+  await AppPreferences.init();
+  await AppThemeController.instance.loadSavedThemeMode();
+
+  final storage = RememberMeLocalStorage(
+    persistSessionKey:
+        'sb-${Uri.parse(supabaseUrl).host.split('.').first}-auth-token',
+    rememberSession: AppPreferences.rememberMe,
+  );
+  RememberMeLocalStorage.instance = storage;
+
   // Inisialisasi Supabase Client
   await Supabase.initialize(
-    url: 'https://fftzlawppqwltagfgtxu.supabase.co', // Ganti dengan URL Supabase milikmu
-    anonKey: 'sb_publishable_D7oMJI_u9Q46ogTu_7b0LQ_6ulGzdgx', // Ganti dengan Anon Key milikmu
+    url: supabaseUrl,
+    publishableKey: supabasePublishableKey,
+    authOptions: FlutterAuthClientOptions(localStorage: storage),
   );
 
   // Jika ada sesi login aktif, muat data profil user & board sebelum aplikasi tampil

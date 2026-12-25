@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../theme/app_theme.dart';
 import '../data/app_data.dart';
+import '../services/board_service.dart';
 
 class CreateBoardScreen extends StatefulWidget {
   const CreateBoardScreen({super.key});
@@ -15,8 +19,13 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
   final TextEditingController _descController = TextEditingController();
   bool _isCreating = false;
 
-  // State untuk Warna Aksen (0 = dummy image upload, 1 dst = warna)
+  // State untuk Warna Aksen (0 = upload cover, 1 dst = warna)
   int _selectedColorIndex = 1;
+
+  // Cover image yang dipilih dari galeri
+  Uint8List? _coverBytes;
+  String _coverExtension = 'jpg';
+  bool _isPickingCover = false;
 
   // State untuk Privasi
   String _selectedPrivacy = 'Private';
@@ -37,6 +46,41 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
     _nameController.dispose();
     _descController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickCoverImage() async {
+    if (_isPickingCover || _isCreating) return;
+
+    setState(() => _isPickingCover = true);
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 80,
+        maxWidth: 1600,
+      );
+      if (picked == null) return;
+
+      final bytes = await picked.readAsBytes();
+      final parts = picked.name.split('.');
+      final extension = parts.length > 1 ? parts.last : 'jpg';
+
+      if (!mounted) return;
+      setState(() {
+        _coverBytes = bytes;
+        _coverExtension = extension;
+        _selectedColorIndex = 0;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gagal memilih gambar cover. Coba lagi.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isPickingCover = false);
+    }
   }
 
   // Method untuk memunculkan Modal Dialog Privasi
@@ -226,19 +270,15 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
                   return GestureDetector(
                     onTap: () {
                       if (isImageUpload) {
-                        // TODO: Implementasi logika ImagePicker (Dummy untuk saat ini)
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text('Fitur Upload Gambar (Dummy)'),
-                            backgroundColor: AppColors.primary,
-                          ),
-                        );
+                        _pickCoverImage();
+                        return;
                       }
                       setState(() {
                         _selectedColorIndex = index;
                       });
                     },
-                    child: Container(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
                       margin: const EdgeInsets.only(right: 12),
                       width: 46,
                       height: 46,
@@ -255,12 +295,39 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
                         ),
                       ),
                       child: isImageUpload
-                          ? Icon(
-                              Icons.add_photo_alternate_rounded,
-                              color: isSelected
-                                  ? AppColors.primary
-                                  : AppColors.textMuted,
-                              size: 20,
+                          ? ClipOval(
+                              child: _coverBytes != null
+                                  ? Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        Image.memory(
+                                          _coverBytes!,
+                                          fit: BoxFit.cover,
+                                        ),
+                                        Container(
+                                          color: const Color(0x33000000),
+                                        ),
+                                        const Icon(
+                                          Icons.edit_rounded,
+                                          color: Colors.white,
+                                          size: 18,
+                                        ),
+                                      ],
+                                    )
+                                  : _isPickingCover
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(13),
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Icon(
+                                      Icons.add_photo_alternate_rounded,
+                                      color: isSelected
+                                          ? AppColors.primary
+                                          : AppColors.textMuted,
+                                      size: 20,
+                                    ),
                             )
                           : (isSelected
                                 ? const Icon(
@@ -349,6 +416,21 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
 
                       setState(() => _isCreating = true);
 
+                      String? coverUrl;
+                      var coverFailed = false;
+                      if (_coverBytes != null) {
+                        final userId =
+                            AppDataController.instance.currentUserProfile['id']
+                                ?.toString() ??
+                            '';
+                        coverUrl = await BoardService.uploadBoardCover(
+                          userId: userId,
+                          bytes: _coverBytes!,
+                          extension: _coverExtension,
+                        );
+                        coverFailed = coverUrl == null;
+                      }
+
                       final success = await AppDataController.instance.addBoard(
                         title,
                         _descController.text.trim(),
@@ -356,23 +438,33 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
                             ? AppColors.primary
                             : _accentColors[_selectedColorIndex],
                         _selectedPrivacy,
+                        coverUrl: coverUrl,
                       );
 
-                      if (!mounted) return;
+                      if (!mounted || !context.mounted) return;
                       setState(() => _isCreating = false);
 
+                      final messenger = ScaffoldMessenger.of(context);
                       if (success) {
                         Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Board berhasil dibuat!'),
-                            backgroundColor: AppColors.primary,
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              coverFailed
+                                  ? 'Board berhasil dibuat, tetapi cover gagal diunggah.'
+                                  : 'Board berhasil dibuat!',
+                            ),
+                            backgroundColor: coverFailed
+                                ? AppColors.warning
+                                : AppColors.primary,
                           ),
                         );
                       } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        messenger.showSnackBar(
                           const SnackBar(
-                            content: Text('Gagal membuat board. Periksa koneksi internet Anda.'),
+                            content: Text(
+                              'Gagal membuat board. Periksa koneksi internet Anda.',
+                            ),
                             backgroundColor: AppColors.error,
                           ),
                         );

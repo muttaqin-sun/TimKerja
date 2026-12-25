@@ -8,6 +8,8 @@ import '../widgets/google_icon.dart';
 import '../data/app_data.dart';
 import 'main_navigation_screen.dart';
 
+import 'dart:async';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SignUpScreen extends StatefulWidget {
@@ -25,12 +27,42 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final TextEditingController _confirmPasswordController =
       TextEditingController();
   bool _isLoading = false;
+  bool _isGoogleLoading = false;
+  StreamSubscription<AuthState>? _authSubscription;
 
   // Default peran yang dipilih
   String _selectedRole = 'Anggota';
 
   @override
+  void initState() {
+    super.initState();
+    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((
+      data,
+    ) async {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+
+      if (data.event == AuthChangeEvent.signedIn && data.session != null) {
+        setState(() => _isGoogleLoading = true);
+        final userId = data.session!.user.id;
+        await AppDataController.instance.loadUserProfile(
+          userId,
+          preferredRole: _selectedRole,
+        );
+        await AppDataController.instance.loadUserBoards(userId);
+        if (!mounted) return;
+        setState(() => _isGoogleLoading = false);
+
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const MainNavigationScreen()),
+          (route) => false,
+        );
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _authSubscription?.cancel();
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
@@ -79,6 +111,28 @@ class _SignUpScreenState extends State<SignUpScreen> {
           ),
         );
       }
+    }
+  }
+
+  Future<void> _handleGoogleSignUp() async {
+    setState(() => _isGoogleLoading = true);
+    try {
+      await AuthService.signInWithGoogle();
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _isGoogleLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isGoogleLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gagal membuka pendaftaran Google. Coba lagi.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
     }
   }
 
@@ -245,7 +299,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                               ),
                               const SizedBox(height: 20),
                               OutlinedButton(
-                                onPressed: () {},
+                                onPressed: _isGoogleLoading
+                                    ? null
+                                    : _handleGoogleSignUp,
                                 style: OutlinedButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(
                                     vertical: 14,
@@ -257,20 +313,30 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                     borderRadius: BorderRadius.circular(25),
                                   ),
                                 ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const GoogleIcon(size: 18),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      'Daftar dengan Google',
-                                      style: TextStyle(
-                                        color: AppColors.textPrimary,
-                                        fontWeight: FontWeight.w600,
+                                child: _isGoogleLoading
+                                    ? SizedBox(
+                                        height: 20,
+                                        width: 20,
+                                        child: CircularProgressIndicator(
+                                          color: AppColors.primary,
+                                          strokeWidth: 2.5,
+                                        ),
+                                      )
+                                    : Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          const GoogleIcon(size: 18),
+                                          const SizedBox(width: 10),
+                                          Text(
+                                            'Daftar dengan Google',
+                                            style: TextStyle(
+                                              color: AppColors.textPrimary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                  ],
-                                ),
                               ),
                               const SizedBox(height: 24),
                               Row(

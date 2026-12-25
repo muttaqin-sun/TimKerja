@@ -37,7 +37,7 @@ Dokumen ini merinci struktur database PostgreSQL, relasi antar-tabel, kebijakan 
 | Nama Tabel | Kolom Utama & Tipe Data | Keterangan & Relasi |
 | :--- | :--- | :--- |
 | **`profiles`** | `id` (`uuid`, PK, ref `auth.users`), `name` (`text`), `email` (`text`), `avatar_color` (`bigint`), `avatar_url` (`text`), `role` (`text`) | Menyimpan data profil pengguna aplikasi beserta peran global (`Pembuat Board` / `Anggota`). |
-| **`boards`** | `id` (`uuid`, PK), `title` (`text`), `description` (`text`), `color` (`bigint`), `privacy` (`text`), `code` (`text`, unique), `created_by` (`uuid`, FK `profiles.id`), `created_at` (`timestamptz`) | Menyimpan informasi papan proyek beserta kode undangan unik. Pembuat otomatis ditambahkan ke `board_members` melalui *database trigger*. |
+| **`boards`** | `id` (`uuid`, PK), `title` (`text`), `description` (`text`), `color` (`bigint`), `cover_url` (`text`), `privacy` (`text`), `code` (`text`, unique), `created_by` (`uuid`, FK `profiles.id`), `created_at` (`timestamptz`) | Menyimpan informasi papan proyek, gambar cover opsional, dan kode undangan unik. Pembuat otomatis ditambahkan ke `board_members` melalui *database trigger*. |
 | **`board_members`** | `id` (`uuid`, PK), `board_id` (`uuid`, FK `boards.id`), `user_id` (`uuid`, FK `profiles.id`), `role` (`text`), `joined_at` (`timestamptz`) | Tabel penghubung keanggotaan pengguna pada setiap *board*. Menjadi dasar validasi akses membaca data *board*, *task*, dan *polling*. |
 | **`board_lists`** | `id` (`uuid`, PK), `board_id` (`uuid`, FK `boards.id`), `title` (`text`), `position` (`int4`), `is_locked` (`boolean`, default `false`), `created_at` (`timestamptz`) | Menyimpan kolom-kolom Kanban pada setiap *board*, urutan posisinya, serta status kunci kolom. |
 | **`tasks`** | `id` (`uuid`, PK), `board_id` (`uuid`, FK `boards.id`), `list_name` (`text`), `title` (`text`), `description` (`text`), `status` (`text`), `priority` (`text`), `position` (`int4`), `is_done` (`boolean`), `cover_color` (`bigint`), `cover_size` (`text`), `start_date` (`text`), `start_time` (`text`), `due_date` (`text`), `due_time` (`text`), `reminder` (`text`), `add_me_to_card` (`boolean`), `created_by` (`uuid`), `created_at` (`timestamptz`) | Menyimpan seluruh kartu tugas beserta kustomisasi *cover*, jadwal mulai/tenggat, pengingat, dan status penyelesaian. |
@@ -47,6 +47,7 @@ Dokumen ini merinci struktur database PostgreSQL, relasi antar-tabel, kebijakan 
 | **`polls`** | `id` (`uuid`, PK), `board_id` (`uuid`, FK `boards.id`), `question` (`text`), `due_date` (`timestamptz`, nullable), `show_result_before_vote` (`bool`, default `true`), `notify_on_end` (`bool`, default `false`), `created_by` (`uuid`, FK `profiles.id`), `created_at` (`timestamptz`) | Menyimpan pertanyaan polling per *board*, batas waktu penutupan (UTC), visibilitas hasil sebelum memilih, dan preferensi notifikasi selesai. |
 | **`poll_options`** | `id` (`uuid`, PK), `poll_id` (`uuid`, FK `polls.id` `ON DELETE CASCADE`), `option_text` (`text`), `position` (`int4`) | Menyimpan daftar pilihan jawaban pada suatu polling beserta urutan tampilannya. |
 | **`poll_votes`** | `id` (`uuid`, PK), `poll_id` (`uuid`, FK `polls.id` `ON DELETE CASCADE`), `option_id` (`uuid`, FK `poll_options.id` `ON DELETE CASCADE`), `user_id` (`uuid`, FK `profiles.id`), `voted_at` (`timestamptz`) | Menyimpan suara anggota pada polling tertentu (1 pengguna = 1 pilihan aktif yang dapat diubah selama polling aktif). |
+| **`support_tickets`** | `id` (`uuid`, PK), `user_id` (`uuid`, FK `profiles.id`, nullable), `type` (`text`: `'contact'`/`'bug'`), `category` (`text`), `subject` (`text`), `message` (`text`), `steps` (`text`, nullable), `metadata` (`jsonb`), `status` (`text`, default `'open'`), `created_at` (`timestamptz`) | Menyimpan tiket dari menu **Hubungi Kami** dan **Laporkan Masalah** pada Help & Support. Lihat SQL pembuatan tabel di bagian 7. |
 
 ### B. Tabel Lanjutan (Tahap Integrasi Berikutnya)
 
@@ -71,6 +72,9 @@ alter table public.tasks add column if not exists add_me_to_card boolean default
 
 -- 2. Pastikan kolom status kunci list tersedia
 alter table public.board_lists add column if not exists is_locked boolean default false;
+
+-- 2b. Cover board opsional (gambar dari bucket board-covers)
+alter table public.boards add column if not exists cover_url text;
 
 -- 3. Tabel metadata lampiran task
 create table if not exists public.task_attachments (
@@ -213,6 +217,49 @@ on storage.objects for delete to authenticated
 using (bucket_id = 'task-attachments');
 ```
 
+### Bucket Cover Board (`board-covers`)
+
+Gambar cover yang dipilih saat membuat board diunggah ke *bucket* publik **`board-covers`** dengan format jalur `<userId>/cover_<timestamp>.<ext>`, lalu *Public URL*-nya disimpan pada kolom `boards.cover_url`.
+
+```sql
+insert into storage.buckets (id, name, public)
+values ('board-covers', 'board-covers', true)
+on conflict (id) do nothing;
+
+drop policy if exists "Authenticated upload board-covers" on storage.objects;
+create policy "Authenticated upload board-covers"
+on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'board-covers'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+
+drop policy if exists "Authenticated update board-covers" on storage.objects;
+create policy "Authenticated update board-covers"
+on storage.objects for update to authenticated
+using (
+  bucket_id = 'board-covers'
+  and (storage.foldername(name))[1] = auth.uid()::text
+)
+with check (
+  bucket_id = 'board-covers'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+
+drop policy if exists "Public read board-covers" on storage.objects;
+create policy "Public read board-covers"
+on storage.objects for select to public
+using (bucket_id = 'board-covers');
+
+drop policy if exists "Authenticated delete board-covers" on storage.objects;
+create policy "Authenticated delete board-covers"
+on storage.objects for delete to authenticated
+using (
+  bucket_id = 'board-covers'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+```
+
 ## 6. Publikasi Supabase Realtime
 
 Tabel-tabel berikut didaftarkan ke publikasi `supabase_realtime` agar setiap operasi `INSERT`, `UPDATE`, dan `DELETE` langsung disiarkan melalui WebSocket ke aplikasi klien:
@@ -226,4 +273,38 @@ alter publication supabase_realtime add table public.task_attachments;
 alter publication supabase_realtime add table public.polls;
 alter publication supabase_realtime add table public.poll_options;
 alter publication supabase_realtime add table public.poll_votes;
+```
+
+## 7. Tiket Bantuan (`support_tickets`)
+
+Dibuat oleh menu **Hubungi Kami** (`type = 'contact'`) dan **Laporkan Masalah** (`type = 'bug'`) pada layar Help & Support. Setiap pengguna hanya dapat membuat dan membaca tiketnya sendiri; admin dapat membaca seluruh tiket melalui Dashboard Supabase.
+
+```sql
+create table if not exists public.support_tickets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete set null,
+  type text not null default 'contact',
+  category text,
+  subject text not null,
+  message text not null,
+  steps text,
+  metadata jsonb not null default '{}'::jsonb,
+  status text not null default 'open',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists support_tickets_user_idx
+  on public.support_tickets (user_id, created_at desc);
+
+alter table public.support_tickets enable row level security;
+
+drop policy if exists "Users can insert own support tickets" on public.support_tickets;
+create policy "Users can insert own support tickets"
+on public.support_tickets for insert to authenticated
+with check (auth.uid() = user_id);
+
+drop policy if exists "Users can read own support tickets" on public.support_tickets;
+create policy "Users can read own support tickets"
+on public.support_tickets for select to authenticated
+using (auth.uid() = user_id);
 ```

@@ -27,7 +27,8 @@ class _NotificationsTabState extends State<NotificationsTab> {
   final ScrollController _chipScrollController = ScrollController();
 
   // State untuk Bottom Sheet Filter
-  List<String> _selectedPriorities = [];
+  // Hanya satu prioritas yang bisa dipilih dalam satu waktu.
+  String? _selectedPriority;
   String _selectedSort = 'Terbaru';
 
   @override
@@ -72,10 +73,10 @@ class _NotificationsTabState extends State<NotificationsTab> {
           .toList();
     }
 
-    // 2. Filter Prioritas (High, Medium, Low)
-    if (_selectedPriorities.isNotEmpty) {
+    // 2. Filter Prioritas (High, Medium, Low) — hanya satu yang aktif
+    if (_selectedPriority != null) {
       list = list
-          .where((item) => _selectedPriorities.contains(item['priority']))
+          .where((item) => item['priority'] == _selectedPriority)
           .toList();
     }
 
@@ -167,7 +168,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
   }
 
   void _showFilterBottomSheet() {
-    List<String> tempPriorities = List.from(_selectedPriorities);
+    String? tempPriority = _selectedPriority;
     String tempSort = _selectedSort;
 
     showModalBottomSheet(
@@ -218,12 +219,11 @@ class _NotificationsTabState extends State<NotificationsTab> {
                             Icons.error_outline_rounded,
                             AppColors.error,
                             AppColors.priorityHighBg,
-                            tempPriorities.contains('High'),
+                            tempPriority == 'High',
                             (selected) {
                               setModalState(() {
-                                selected
-                                    ? tempPriorities.add('High')
-                                    : tempPriorities.remove('High');
+                                // Pilih salah satu; ketuk lagi untuk melepas.
+                                tempPriority = selected ? 'High' : null;
                               });
                             },
                           ),
@@ -233,12 +233,10 @@ class _NotificationsTabState extends State<NotificationsTab> {
                             Icons.access_time_rounded,
                             AppColors.warning,
                             AppColors.priorityMediumBg,
-                            tempPriorities.contains('Medium'),
+                            tempPriority == 'Medium',
                             (selected) {
                               setModalState(() {
-                                selected
-                                    ? tempPriorities.add('Medium')
-                                    : tempPriorities.remove('Medium');
+                                tempPriority = selected ? 'Medium' : null;
                               });
                             },
                           ),
@@ -248,12 +246,10 @@ class _NotificationsTabState extends State<NotificationsTab> {
                             Icons.info_outline_rounded,
                             AppColors.success,
                             AppColors.priorityLowBg,
-                            tempPriorities.contains('Low'),
+                            tempPriority == 'Low',
                             (selected) {
                               setModalState(() {
-                                selected
-                                    ? tempPriorities.add('Low')
-                                    : tempPriorities.remove('Low');
+                                tempPriority = selected ? 'Low' : null;
                               });
                             },
                           ),
@@ -306,7 +302,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
                             child: OutlinedButton(
                               onPressed: () {
                                 setModalState(() {
-                                  tempPriorities.clear();
+                                  tempPriority = null;
                                   tempSort = 'Terbaru';
                                 });
                               },
@@ -318,7 +314,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
                             child: ElevatedButton(
                               onPressed: () {
                                 setState(() {
-                                  _selectedPriorities = tempPriorities;
+                                  _selectedPriority = tempPriority;
                                   _selectedSort = tempSort;
                                 });
                                 Navigator.pop(context);
@@ -484,22 +480,17 @@ class _NotificationsTabState extends State<NotificationsTab> {
             const SizedBox(height: 12),
 
             // Indikator Filter Aktif
-            if (_selectedPriorities.isNotEmpty)
+            if (_selectedPriority != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Row(
                   children: [
                     Text('Filtered by: ', style: AppTextStyles.cardSubtitle),
-                    ..._selectedPriorities.map(
-                      (p) => Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Text(
-                          p,
-                          style: AppTextStyles.cardTitle.copyWith(
-                            fontSize: 12,
-                            color: AppColors.primary,
-                          ),
-                        ),
+                    Text(
+                      _selectedPriority!,
+                      style: AppTextStyles.cardTitle.copyWith(
+                        fontSize: 12,
+                        color: AppColors.primary,
                       ),
                     ),
                   ],

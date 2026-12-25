@@ -47,16 +47,17 @@ class _MyBoardsScreenState extends State<MyBoardsScreen> {
             AppDataController.instance.boards,
           );
 
+          final String currentUserId =
+              AppDataController.instance.currentUserProfile['id']?.toString() ??
+              '';
+
           if (_selectedFilter == 'Dibuat oleh Saya') {
             displayBoards = displayBoards
-                .where((b) => b['privacy'] != 'Public')
+                .where((b) => b['created_by']?.toString() == currentUserId)
                 .toList();
           } else if (_selectedFilter == 'Diikuti') {
             displayBoards = displayBoards
-                .where(
-                  (b) =>
-                      b['privacy'] == 'Public' || b['privacy'] == 'Workspace',
-                )
+                .where((b) => b['created_by']?.toString() != currentUserId)
                 .toList();
           }
 
@@ -168,12 +169,15 @@ class _MyBoardsScreenState extends State<MyBoardsScreen> {
 
                   // Mengambil array members secara dinamis
                   final members = (board['members'] as List?) ?? [];
+                  final bool isOwner =
+                      board['created_by']?.toString() == currentUserId;
+                  final String privacy =
+                      board['privacy']?.toString() ?? 'Private';
 
                   return _buildBoardListItem(
                     title: board['title'] ?? 'Untitled',
-                    subtitle: board['privacy'] == 'Private'
-                        ? 'Dibuat oleh Anda'
-                        : 'Ruang Kolaborasi',
+                    subtitle:
+                        '${isOwner ? "Owner (Dibuat oleh Anda)" : "Member"} • $privacy',
                     iconBg: baseColor.withOpacity(0.15),
                     iconColor: baseColor,
                     members: members,

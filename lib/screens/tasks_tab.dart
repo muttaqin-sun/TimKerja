@@ -91,11 +91,6 @@ class _TasksTabState extends State<TasksTab> {
                             ),
                           ),
                         ),
-                        Icon(
-                          Icons.tune_rounded,
-                          color: AppColors.textSecondary,
-                          size: 18,
-                        ),
                       ],
                     ),
                   ),
