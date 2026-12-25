@@ -104,21 +104,21 @@ class _CreateBoardScreenState extends State<CreateBoardScreen> {
                 const SizedBox(height: 16),
                 _buildPrivacyOption(
                   title: 'Private',
-                  description: 'Hanya anggota yang diundang secara khusus yang dapat melihat dan mengedit board ini.',
+                  description: 'Hanya anggota yang diundang yang dapat melihat dan mengubah board ini.',
                   icon: Icons.lock_outline_rounded,
                   value: 'Private',
                 ),
                 const Divider(height: 1), // Divider otomatis ngikut AppTheme
                 _buildPrivacyOption(
                   title: 'Workspace',
-                  description: 'Semua anggota tim yang berada di workspace ini dapat menemukan dan bergabung ke board.',
+                  description: 'Tidak muncul di daftar publik. Siapa pun yang memiliki kode board dapat langsung bergabung sebagai anggota.',
                   icon: Icons.business_rounded,
                   value: 'Workspace',
                 ),
                 const Divider(height: 1),
                 _buildPrivacyOption(
                   title: 'Public',
-                  description: 'Siapa saja di internet yang memiliki tautan dapat melihat board ini (Read-only).',
+                  description: 'Tampil di daftar Board Publik. Siapa pun dapat bergabung langsung sebagai anggota.',
                   icon: Icons.public_rounded,
                   value: 'Public',
                 ),

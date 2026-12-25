@@ -213,7 +213,8 @@ class BoardService {
     }
   }
 
-  /// Mengambil daftar board berstatus 'Public' untuk fitur eksplorasi tanpa kode
+  /// Mengambil daftar board berstatus 'Public' untuk fitur eksplorasi tanpa kode.
+  /// Board Public bersifat terbuka: dapat ditemukan dan digabung sebagai anggota.
   static Future<List<Map<String, dynamic>>> fetchPublicBoards() async {
     try {
       final res = await supabase
@@ -229,89 +230,64 @@ class BoardService {
     }
   }
 
-  /// Bergabung ke Board lewat Kode Unik
+  /// Bergabung ke Board lewat Kode Unik.
+  /// Validasi kode, cek anggota, dan insert keanggotaan dijalankan
+  /// server-side lewat RPC `join_board_by_code` (security definer) agar RLS
+  /// tabel `boards` tetap ketat untuk board Private/Workspace.
+  ///
+  /// Perilaku: board Private membuat permintaan `pending` (perlu persetujuan
+  /// Owner/Manager), sedangkan board Workspace/Public langsung menjadi
+  /// anggota `approved`. Parameter [userId] dipertahankan demi kompatibilitas
+  /// pemanggil; identitas sebenarnya diambil dari `auth.uid()` di RPC.
   static Future<Map<String, dynamic>> joinBoardByCode({
     required String code,
     required String userId,
   }) async {
     try {
-      final cleanCode = code.trim().toUpperCase();
-
-      // Cari board dengan kode tersebut
-      final boardRes = await supabase
-          .from('boards')
-          .select()
-          .eq('code', cleanCode)
-          .maybeSingle();
-
-      if (boardRes == null) {
-        return {'success': false, 'message': 'Kode board tidak ditemukan.'};
+      final res = await supabase.rpc(
+        'join_board_by_code',
+        params: {'p_code': code.trim().toUpperCase()},
+      );
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
       }
-
-      final String boardId = boardRes['id'].toString();
-      final String privacy = boardRes['privacy']?.toString() ?? 'Private';
-
-      if (boardRes['created_by']?.toString() == userId) {
-        return {'success': false, 'message': 'Anda adalah pembuat board ini.'};
-      }
-
-      // Cek apakah user sudah terdaftar di board tersebut
-      final existingMember = await supabase
-          .from('board_members')
-          .select()
-          .eq('board_id', boardId)
-          .eq('user_id', userId)
-          .maybeSingle();
-
-      if (existingMember != null) {
-        final currentStatus =
-            existingMember['status']?.toString() ?? 'approved';
-        if (currentStatus == 'pending') {
-          return {
-            'success': false,
-            'message':
-                'Permintaan bergabung Anda masih menunggu persetujuan Owner.',
-          };
-        }
-        return {
-          'success': false,
-          'message': 'Anda sudah tergabung di board ini.',
-        };
-      }
-
-      // Tentukan status berdasarkan visibilitas board
-      final bool isPrivate = privacy == 'Private';
-      final String initialStatus = isPrivate ? 'pending' : 'approved';
-
-      // Tambahkan user sebagai member
-      await supabase.from('board_members').insert({
-        'board_id': boardId,
-        'user_id': userId,
-        'role': 'Member',
-        'status': initialStatus,
-      });
-
       return {
-        'success': true,
-        'pending': isPrivate,
-        'boardId': boardId,
-        'boardTitle': boardRes['title']?.toString() ?? 'Board',
-        'ownerId': boardRes['created_by']?.toString() ?? '',
-        'message': isPrivate
-            ? 'Permintaan bergabung dikirim! Menunggu persetujuan Owner board.'
-            : 'Berhasil bergabung ke Board!',
+        'success': false,
+        'message': 'Respons server tidak valid saat bergabung ke board.',
       };
     } catch (e) {
       return {'success': false, 'message': 'Gagal memproses permintaan: $e'};
     }
   }
 
-  /// Langsung bergabung ke board berstatus 'Public' tanpa memerlukan kode
+  /// Langsung bergabung ke board berstatus 'Public' tanpa memerlukan kode.
+  /// Board Public memang dapat ditemukan dan digabung sebagai anggota; board
+  /// dengan privasi lain ditolak meskipun id-nya diketahui.
   static Future<Map<String, dynamic>> joinPublicBoard({
     required String boardId,
     required String userId,
   }) async {
     try {
+      final boardRes = await supabase
+          .from('boards')
+          .select('id, privacy, created_by')
+          .eq('id', boardId)
+          .maybeSingle();
+
+      if (boardRes == null) {
+        return {'success': false, 'message': 'Board tidak ditemukan.'};
+      }
+
+      final String privacy =
+          boardRes['privacy']?.toString().toLowerCase() ?? '';
+      if (privacy != 'public') {
+        return {'success': false, 'message': 'Board ini bukan board publik.'};
+      }
+
+      if (boardRes['created_by']?.toString() == userId) {
+        return {'success': true, 'message': 'Anda adalah pembuat board ini.'};
+      }
+
       final existing = await supabase
           .from('board_members')
           .select('id')
@@ -335,7 +311,7 @@ class BoardService {
 
       return {
         'success': true,
-        'message': 'Berhasil bergabung ke Board Publik!',
+        'message': 'Berhasil bergabung ke Board Publik sebagai anggota!',
       };
     } catch (e) {
       return {'success': false, 'message': 'Gagal bergabung ke board: $e'};

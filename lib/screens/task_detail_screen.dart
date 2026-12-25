@@ -1748,19 +1748,25 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                               .map((m) => Map<String, dynamic>.from(m as Map))
                               .toList();
 
+                          final messenger = ScaffoldMessenger.of(this.context);
                           Navigator.pop(ctx);
-                          await AppDataController.instance.updateTaskAssignees(
-                            taskId: widget.taskId,
-                            selectedMembers: chosenMembers,
-                          );
+                          final bool success = await AppDataController.instance
+                              .updateTaskAssignees(
+                                taskId: widget.taskId,
+                                selectedMembers: chosenMembers,
+                              );
 
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
+                            messenger.showSnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'Penugasan anggota berhasil diperbarui',
+                                  success
+                                      ? 'Penugasan anggota berhasil diperbarui'
+                                      : 'Gagal memperbarui penugasan anggota. Periksa koneksi dan izin Anda, lalu coba lagi.',
                                 ),
-                                backgroundColor: AppColors.primary,
+                                backgroundColor: success
+                                    ? AppColors.primary
+                                    : AppColors.error,
                               ),
                             );
                           }

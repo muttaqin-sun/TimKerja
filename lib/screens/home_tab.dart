@@ -77,7 +77,7 @@ class HomeTab extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Masukkan kode 6 digit. Board Workspace langsung terbuka, sedangkan board Private memerlukan persetujuan Owner.',
+                                'Masukkan kode board. Board Workspace dan Public langsung bergabung sebagai anggota, sedangkan board Private memerlukan persetujuan Owner/Manager.',
                                 style: AppTextStyles.cardSubtitle.copyWith(
                                   fontSize: 12,
                                 ),
@@ -142,102 +142,125 @@ class HomeTab extends StatelessWidget {
                           ),
 
                           // TAB 2: EKSPLORASI BOARD PUBLIK
-                          FutureBuilder<List<dynamic>>(
-                            future: BoardService.fetchPublicBoards(),
-                            builder: (context, snapshot) {
-                              if (snapshot.connectionState ==
-                                  ConnectionState.waiting) {
-                                return const Center(
-                                  child: CircularProgressIndicator(),
-                                );
-                              }
-                              final allPublic = snapshot.data ?? [];
-                              final availablePublic = allPublic.where((b) {
-                                final members =
-                                    (b['board_members'] as List?) ?? [];
-                                final alreadyJoined = members.any(
-                                  (m) => m['user_id']?.toString() == myId,
-                                );
-                                return b['created_by']?.toString() != myId &&
-                                    !alreadyJoined;
-                              }).toList();
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Board Public terbuka untuk umum. Bergabung akan menjadikan Anda anggota dengan izin sesuai pengaturan board.',
+                                style: AppTextStyles.cardSubtitle.copyWith(
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Expanded(
+                                child: FutureBuilder<List<dynamic>>(
+                                  future: BoardService.fetchPublicBoards(),
+                                  builder: (context, snapshot) {
+                                    if (snapshot.connectionState ==
+                                        ConnectionState.waiting) {
+                                      return const Center(
+                                        child: CircularProgressIndicator(),
+                                      );
+                                    }
+                                    final allPublic = snapshot.data ?? [];
+                                    final availablePublic = allPublic.where((
+                                      b,
+                                    ) {
+                                      final members =
+                                          (b['board_members'] as List?) ?? [];
+                                      final alreadyJoined = members.any(
+                                        (m) => m['user_id']?.toString() == myId,
+                                      );
+                                      return b['created_by']?.toString() !=
+                                              myId &&
+                                          !alreadyJoined;
+                                    }).toList();
 
-                              if (availablePublic.isEmpty) {
-                                return Center(
-                                  child: Text(
-                                    'Belum ada board publik baru tersedia.',
-                                    style: AppTextStyles.cardSubtitle,
-                                  ),
-                                );
-                              }
-
-                              return ListView.separated(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                itemCount: availablePublic.length,
-                                separatorBuilder: (_, __) =>
-                                    const Divider(height: 1),
-                                itemBuilder: (context, index) {
-                                  final pb = availablePublic[index];
-                                  final title =
-                                      pb['title']?.toString() ?? 'Public Board';
-                                  final ownerName =
-                                      (pb['profiles'] as Map?)?['name'] ??
-                                      'Manager';
-
-                                  return ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text(
-                                      title,
-                                      style: AppTextStyles.cardTitle.copyWith(
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      'Dibuat oleh $ownerName • Public',
-                                      style: AppTextStyles.cardSubtitle
-                                          .copyWith(fontSize: 11),
-                                    ),
-                                    trailing: ElevatedButton(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppColors.primary,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 6,
+                                    if (availablePublic.isEmpty) {
+                                      return Center(
+                                        child: Text(
+                                          'Belum ada board publik baru tersedia.',
+                                          style: AppTextStyles.cardSubtitle,
                                         ),
+                                      );
+                                    }
+
+                                    return ListView.separated(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 12,
                                       ),
-                                      onPressed: () async {
-                                        Navigator.pop(ctx);
-                                        final res = await AppDataController
-                                            .instance
-                                            .joinPublicBoard(
-                                              pb['id'].toString(),
-                                              title,
-                                            );
-                                        if (!context.mounted) return;
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          SnackBar(
-                                            content: Text(res['message'] ?? ''),
-                                            backgroundColor:
-                                                res['success'] == true
-                                                ? AppColors.primary
-                                                : AppColors.error,
+                                      itemCount: availablePublic.length,
+                                      separatorBuilder: (_, __) =>
+                                          const Divider(height: 1),
+                                      itemBuilder: (context, index) {
+                                        final pb = availablePublic[index];
+                                        final title =
+                                            pb['title']?.toString() ??
+                                            'Public Board';
+                                        final ownerName =
+                                            (pb['profiles'] as Map?)?['name'] ??
+                                            'Manager';
+
+                                        return ListTile(
+                                          contentPadding: EdgeInsets.zero,
+                                          title: Text(
+                                            title,
+                                            style: AppTextStyles.cardTitle
+                                                .copyWith(fontSize: 14),
+                                          ),
+                                          subtitle: Text(
+                                            'Dibuat oleh $ownerName • Public',
+                                            style: AppTextStyles.cardSubtitle
+                                                .copyWith(fontSize: 11),
+                                          ),
+                                          trailing: ElevatedButton(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  AppColors.primary,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 14,
+                                                    vertical: 6,
+                                                  ),
+                                            ),
+                                            onPressed: () async {
+                                              Navigator.pop(ctx);
+                                              final res =
+                                                  await AppDataController
+                                                      .instance
+                                                      .joinPublicBoard(
+                                                        pb['id'].toString(),
+                                                        title,
+                                                      );
+                                              if (!context.mounted) return;
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        res['message'] ?? '',
+                                                      ),
+                                                      backgroundColor:
+                                                          res['success'] == true
+                                                          ? AppColors.primary
+                                                          : AppColors.error,
+                                                    ),
+                                                  );
+                                            },
+                                            child: const Text(
+                                              'Gabung',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.white,
+                                              ),
+                                            ),
                                           ),
                                         );
                                       },
-                                      child: const Text(
-                                        'Gabung',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              );
-                            },
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

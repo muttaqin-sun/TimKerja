@@ -938,17 +938,54 @@ class AppDataController extends ChangeNotifier {
     );
   }
 
-  /// Simpan anggota yang ditugaskan ke task & kirim notifikasi 'Assignments' ke anggota baru
-  Future<void> updateTaskAssignees({
-    required String taskId,
-    required List selectedMembers,
-  }) async {
-    final idx = tasks.indexWhere((t) => t['id'].toString() == taskId);
+  /// Memuat ulang daftar anggota task dari Supabase. Dipakai saat sinkronisasi
+  /// penugasan gagal agar UI tidak menampilkan state yang berbeda dari database.
+  Future<void> _reloadTaskMembersFromServer(String taskId) async {
+    final rows = await TaskService.fetchTaskMembers(taskId);
+    if (rows == null) return;
+
+    final idx = tasks.indexWhere((t) => (t as Map)['id']?.toString() == taskId);
     if (idx == -1) return;
 
     final task = tasks[idx];
     final String boardId = task['boardId']?.toString() ?? '';
-    if (!canManageBoard(boardId)) return;
+    final board = boards.firstWhere(
+      (b) => b['id']?.toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    final List boardMembers = (board['members'] as List?) ?? [];
+
+    task['members'] = rows
+        .where((row) => (row['user_id']?.toString() ?? '').isNotEmpty)
+        .map((row) {
+          final String uid = row['user_id'].toString();
+          final matchedMember = boardMembers.firstWhere(
+            (bm) => bm is Map && bm['userId']?.toString() == uid,
+            orElse: () => <String, dynamic>{},
+          );
+          return <String, dynamic>{
+            'userId': uid,
+            'name': matchedMember['name'] ?? 'Anggota',
+            'color': matchedMember['color'] ?? 0xFF00A896,
+          };
+        })
+        .toList();
+    notifyListeners();
+  }
+
+  /// Simpan anggota yang ditugaskan ke task & kirim notifikasi 'Assignments'
+  /// ke anggota baru. Mengembalikan `true` hanya jika database sukses
+  /// menyimpan; state lokal dan notifikasi tidak diperbarui saat gagal.
+  Future<bool> updateTaskAssignees({
+    required String taskId,
+    required List selectedMembers,
+  }) async {
+    final idx = tasks.indexWhere((t) => t['id'].toString() == taskId);
+    if (idx == -1) return false;
+
+    final task = tasks[idx];
+    final String boardId = task['boardId']?.toString() ?? '';
+    if (!canManageBoard(boardId)) return false;
     final String taskTitle = task['title']?.toString() ?? 'Tugas';
 
     final List oldMembers = (task['members'] as List?) ?? [];
@@ -966,22 +1003,36 @@ class AppDataController extends ChangeNotifier {
         .where((id) => !oldIds.contains(id))
         .toList();
 
-    // 1. Simpan ke Supabase terlebih dahulu
-    await TaskService.syncTaskMembers(taskId: taskId, userIds: newIds);
+    // 1. Simpan ke Supabase terlebih dahulu dan periksa hasilnya.
+    final bool saved = await TaskService.syncTaskMembers(
+      taskId: taskId,
+      userIds: newIds,
+    );
 
-    // 2. Setelah database sukses menyimpan, perbarui state UI lokal
+    if (!saved) {
+      // 2a. Gagal: muat ulang dari server agar UI sesuai kondisi database.
+      await _reloadTaskMembersFromServer(taskId);
+      return false;
+    }
+
+    // 2b. Sukses: perbarui state UI lokal.
     task['members'] = List<dynamic>.from(selectedMembers);
     notifyListeners();
 
-    // 3. Kirim notifikasi kategori 'Assignments' ke anggota yang baru ditugaskan
+    // 3. Kirim notifikasi kategori 'Assignments' ke anggota yang baru ditugaskan.
     if (newlyAddedIds.isNotEmpty && boardId.isNotEmpty) {
-      await notifyTaskAssigned(
-        boardId: boardId,
-        taskId: taskId,
-        taskTitle: taskTitle,
-        assigneeUserIds: newlyAddedIds,
-      );
+      try {
+        await notifyTaskAssigned(
+          boardId: boardId,
+          taskId: taskId,
+          taskTitle: taskTitle,
+          assigneeUserIds: newlyAddedIds,
+        );
+      } catch (e) {
+        debugPrint('ERROR notifyTaskAssigned [$taskId]: $e');
+      }
     }
+    return true;
   }
 
   /// Member mengajukan tugas selesai untuk divalidasi oleh Manager

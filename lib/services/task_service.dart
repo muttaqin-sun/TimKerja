@@ -484,24 +484,97 @@ class TaskService {
         .eq('user_id', userId);
   }
 
-  /// Sinkronkan daftar anggota yang ditugaskan pada task ke tabel task_members
+  /// Mengambil daftar anggota yang saat ini ditugaskan pada task.
+  /// Mengembalikan `null` jika query gagal agar pemanggil bisa membedakan
+  /// antara "tidak ada anggota" dan "gagal memuat data".
+  static Future<List<Map<String, dynamic>>?> fetchTaskMembers(
+    String taskId,
+  ) async {
+    try {
+      final res = await supabase
+          .from('task_members')
+          .select('id, user_id')
+          .eq('task_id', taskId);
+      return List<Map<String, dynamic>>.from(res);
+    } catch (e) {
+      debugPrint('ERROR fetchTaskMembers [$taskId]: $e');
+      return null;
+    }
+  }
+
+  /// Sinkronkan daftar anggota yang ditugaskan pada task ke tabel task_members.
+  ///
+  /// Memakai pola diff (insert yang baru, lalu delete yang dilepas) alih-alih
+  /// delete-all + insert agar anggota lama tidak hilang jika insert gagal.
+  /// Jika penghapusan gagal setelah insert, anggota baru di-rollback
+  /// (best-effort) dan fungsi mengembalikan `false` agar UI bisa menampilkan
+  /// error dan memuat ulang state dari server.
   static Future<bool> syncTaskMembers({
     required String taskId,
     required List<String> userIds,
   }) async {
-    try {
-      await supabase.from('task_members').delete().eq('task_id', taskId);
+    final Set<String> targetIds = userIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
 
-      if (userIds.isNotEmpty) {
-        final payloads = userIds
-            .toSet()
+    try {
+      final existingRows = await supabase
+          .from('task_members')
+          .select('user_id')
+          .eq('task_id', taskId);
+      final Set<String> existingIds = existingRows
+          .map((row) => row['user_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      final List<String> toAdd = targetIds
+          .difference(existingIds)
+          .toList(growable: false);
+      final List<String> toRemove = existingIds
+          .difference(targetIds)
+          .toList(growable: false);
+
+      // 1. Tambahkan anggota baru terlebih dahulu. Jika langkah ini gagal,
+      //    daftar anggota lama tetap utuh.
+      if (toAdd.isNotEmpty) {
+        final payloads = toAdd
             .map((uid) => {'task_id': taskId, 'user_id': uid})
             .toList();
         await supabase.from('task_members').insert(payloads);
       }
+
+      // 2. Lepas anggota yang tidak lagi dipilih.
+      if (toRemove.isNotEmpty) {
+        try {
+          await supabase
+              .from('task_members')
+              .delete()
+              .eq('task_id', taskId)
+              .inFilter('user_id', toRemove);
+        } catch (e) {
+          // Rollback anggota baru agar tidak ada penugasan tak terduga.
+          if (toAdd.isNotEmpty) {
+            try {
+              await supabase
+                  .from('task_members')
+                  .delete()
+                  .eq('task_id', taskId)
+                  .inFilter('user_id', toAdd);
+            } catch (rollbackError) {
+              debugPrint(
+                'ERROR syncTaskMembers rollback [$taskId]: $rollbackError',
+              );
+            }
+          }
+          debugPrint('ERROR syncTaskMembers delete [$taskId]: $e');
+          return false;
+        }
+      }
+
       return true;
     } catch (e) {
-      print('ERROR syncTaskMembers [$taskId]: $e');
+      debugPrint('ERROR syncTaskMembers [$taskId]: $e');
       return false;
     }
   }
