@@ -38,6 +38,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   double _uploadProgress = 0.0;
   String _uploadingFileName = '';
   String? _uploadErrorMsg;
+  bool _isDeletingTask = false;
 
   String _coverSize = 'header';
 
@@ -569,6 +570,68 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         backgroundColor: AppColors.error,
       ),
     );
+  }
+
+  Future<void> _confirmDeleteTask(Map<String, dynamic> task) async {
+    if (_isDeletingTask) return;
+
+    final String taskTitle = task['title']?.toString() ?? 'Tugas';
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedLg),
+        title: Text(
+          'Hapus Task?',
+          style: AppTextStyles.screenTitle.copyWith(fontSize: 18),
+        ),
+        content: Text(
+          'Task "$taskTitle" beserta subtask, komentar, dan lampirannya akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.',
+          style: AppTextStyles.cardSubtitle.copyWith(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Batal', style: TextStyle(color: AppColors.textMuted)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() => _isDeletingTask = true);
+    final messenger = ScaffoldMessenger.of(context);
+
+    final success = await AppDataController.instance.deleteTask(widget.taskId);
+    if (!mounted) return;
+    setState(() => _isDeletingTask = false);
+
+    if (success) {
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Task "$taskTitle" berhasil dihapus permanen.'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+    } else {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Gagal menghapus task. Pastikan Anda memiliki izin menghapus card di board ini.',
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
   }
 
   void _showRevisionDialog() {
@@ -1833,6 +1896,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
             (currentUser['initials'] ??
                     _getInitials(currentUser['name']?.toString() ?? 'U'))
                 .toString();
+        final bool canDeleteTask = AppDataController.instance.canUserDeleteTask(
+          widget.taskId,
+        );
 
         return Scaffold(
           backgroundColor: AppColors.background,
@@ -1851,6 +1917,31 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
               ),
             ),
             centerTitle: true,
+            actions: [
+              if (canDeleteTask)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _isDeletingTask
+                      ? const Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.error,
+                            ),
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: 'Hapus Task',
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: AppColors.error,
+                          ),
+                          onPressed: () => _confirmDeleteTask(task),
+                        ),
+                ),
+            ],
           ),
           body: Stack(
             children: [

@@ -1857,6 +1857,30 @@ class AppDataController extends ChangeNotifier {
     }
   }
 
+  /// Menghapus task permanen. Owner/Manager/Admin selalu boleh; anggota biasa
+  /// hanya jika izin `delete_card` board diaktifkan.
+  Future<bool> deleteTask(String taskId) async {
+    final taskIndex = tasks.indexWhere((t) => t['id']?.toString() == taskId);
+    if (taskIndex == -1 || !canUserDeleteTask(taskId)) return false;
+
+    final task = tasks[taskIndex];
+    final String boardId = task['boardId']?.toString() ?? '';
+    final String taskTitle = task['title']?.toString() ?? 'Tugas';
+
+    try {
+      final deleted = await TaskService.deleteTask(taskId);
+      if (!deleted) return false;
+
+      tasks.removeAt(taskIndex);
+      logActivity('Menghapus tugas: "$taskTitle"', boardId: boardId);
+      notifyListeners();
+      return true;
+    } catch (e) {
+      print('ERROR deleteTask [$taskId]: $e');
+      return false;
+    }
+  }
+
   Future<void> updateTaskDesc(String taskId, String newDesc) async {
     if (!canUserEditTask(taskId)) return;
     final task = tasks.firstWhere(
