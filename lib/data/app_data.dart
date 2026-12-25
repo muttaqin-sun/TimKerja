@@ -195,6 +195,7 @@ class AppDataController extends ChangeNotifier {
             'lockedLists': [],
             'members': approvedMembers,
             'pendingMembers': pendingMembers,
+            'memberPermissions': BoardService.memberPermissionsFromRow(b),
             'polls': [],
             'files': [],
           };
@@ -947,6 +948,7 @@ class AppDataController extends ChangeNotifier {
 
     final task = tasks[idx];
     final String boardId = task['boardId']?.toString() ?? '';
+    if (!canManageBoard(boardId)) return;
     final String taskTitle = task['title']?.toString() ?? 'Tugas';
 
     final List oldMembers = (task['members'] as List?) ?? [];
@@ -985,7 +987,7 @@ class AppDataController extends ChangeNotifier {
   /// Member mengajukan tugas selesai untuk divalidasi oleh Manager
   Future<void> submitTaskForReview(String taskId) async {
     final idx = tasks.indexWhere((t) => t['id'].toString() == taskId);
-    if (idx == -1) return;
+    if (idx == -1 || !canUserEditTask(taskId)) return;
 
     final task = tasks[idx];
     final String boardId = task['boardId']?.toString() ?? '';
@@ -1207,6 +1209,9 @@ class AppDataController extends ChangeNotifier {
     // Manager/Owner/Admin board selalu memiliki akses penuh (termasuk memperpanjang deadline)
     if (canManageBoard(boardId)) return true;
 
+    // Izin "edit_card" harus diizinkan untuk anggota biasa
+    if (!canPerformBoardAction(boardId, 'edit_card')) return false;
+
     // Member biasa terkunci jika tugas sudah melewati tenggat waktu
     return !isTaskOverdue(task);
   }
@@ -1365,6 +1370,99 @@ class AppDataController extends ChangeNotifier {
       return m['userId']?.toString() == myId &&
           (role == 'owner' || role == 'manager' || role == 'admin');
     });
+  }
+
+  /// Nilai izin anggota yang tersimpan di board (bukan hasil bypass manager).
+  Map<String, bool> getBoardMemberPermissions(String boardId) {
+    final board = boards.firstWhere(
+      (b) => b['id']?.toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    final permissions = Map<String, bool>.from(
+      BoardService.defaultMemberPermissions,
+    );
+    if (board.isEmpty) return permissions;
+
+    final raw = board['memberPermissions'];
+    if (raw is Map) {
+      for (final key in permissions.keys) {
+        final value = raw[key];
+        if (value is bool) permissions[key] = value;
+      }
+    }
+    return permissions;
+  }
+
+  /// Cek izin aksi anggota pada board. Manager/Owner/Admin selalu boleh.
+  bool canPerformBoardAction(String boardId, String permission) {
+    if (canManageBoard(boardId)) return true;
+    final permissions = getBoardMemberPermissions(boardId);
+    return permissions[permission] == true;
+  }
+
+  bool canCreateTask(String boardId) =>
+      canPerformBoardAction(boardId, 'create_card');
+
+  bool canInviteBoardMember(String boardId) =>
+      canPerformBoardAction(boardId, 'invite_member');
+
+  bool canUserDeleteTask(String taskId) {
+    final task = tasks.firstWhere(
+      (t) => t['id']?.toString() == taskId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (task.isEmpty) return false;
+    final boardId = task['boardId']?.toString() ?? '';
+    return canPerformBoardAction(boardId, 'delete_card');
+  }
+
+  /// Simpan perubahan izin anggota oleh Owner/Manager/Admin board.
+  Future<bool> updateBoardMemberPermission(
+    String boardId,
+    String permission,
+    bool allowed,
+  ) async {
+    if (!canManageBoard(boardId)) return false;
+
+    final success = await BoardService.updateBoardMemberPermission(
+      boardId: boardId,
+      permission: permission,
+      allowed: allowed,
+    );
+    if (!success) return false;
+
+    final board = boards.firstWhere(
+      (b) => b['id']?.toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (board.isNotEmpty) {
+      final permissions = getBoardMemberPermissions(boardId);
+      permissions[permission] = allowed;
+      board['memberPermissions'] = permissions;
+      logActivity(
+        'Mengubah izin anggota "$permission" menjadi ${allowed ? 'diizinkan' : 'hanya pengelola'}',
+        boardId: boardId,
+      );
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// Undang anggota berdasarkan email lewat RPC yang memeriksa izin di server.
+  Future<Map<String, dynamic>> inviteBoardMemberByEmail(
+    String boardId,
+    String email,
+  ) async {
+    if (!canInviteBoardMember(boardId)) {
+      return {
+        'success': false,
+        'message': 'Anda tidak memiliki izin mengundang anggota ke board ini.',
+      };
+    }
+    return BoardService.inviteBoardMemberByEmail(
+      boardId: boardId,
+      email: email,
+    );
   }
 
   /// Bergabung menggunakan kode (Workspace = langsung masuk, Private = pending approval Owner)
@@ -1652,6 +1750,7 @@ class AppDataController extends ChangeNotifier {
     String targetListName, {
     int? targetIndex,
   }) async {
+    if (!canUserEditTask(taskId)) return;
     final taskIndex = tasks.indexWhere((t) => (t as Map)['id'] == taskId);
     if (taskIndex != -1) {
       final task = Map.from(tasks[taskIndex] as Map);
@@ -1691,6 +1790,9 @@ class AppDataController extends ChangeNotifier {
   }
 
   Future<void> addTask(String boardId, String title, String listName) async {
+    if (!canCreateTask(boardId)) {
+      throw Exception('Anda tidak memiliki izin membuat task di board ini.');
+    }
     final userId = currentUserProfile['id'];
     late final Map<String, dynamic> newTask;
     try {
@@ -1897,6 +1999,7 @@ class AppDataController extends ChangeNotifier {
     Color? color, {
     String size = 'header',
   }) async {
+    if (!canUserEditTask(taskId)) return;
     final task = tasks.firstWhere(
       (t) => (t as Map)['id'] == taskId,
       orElse: () => <String, dynamic>{},
@@ -2276,6 +2379,7 @@ class AppDataController extends ChangeNotifier {
   }
 
   Future<void> setTaskStartDate(String taskId, String date, String time) async {
+    if (!canUserEditTask(taskId)) return;
     final task = tasks.firstWhere(
       (t) => (t as Map)['id'] == taskId,
       orElse: () => <String, dynamic>{},
@@ -2378,6 +2482,7 @@ class AppDataController extends ChangeNotifier {
     String reminder,
     bool addMeToCard,
   ) async {
+    if (!canUserEditTask(taskId)) return;
     final task = tasks.firstWhere(
       (t) => (t as Map)['id'] == taskId,
       orElse: () => <String, dynamic>{},

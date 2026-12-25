@@ -15,14 +15,36 @@ class GeneralTab extends StatefulWidget {
 }
 
 class _GeneralTabState extends State<GeneralTab> {
-  final Map<String, String> _accessPermissions = {
-    'create_card': 'Semua anggota',
-    'edit_card': 'Semua anggota',
-    'delete_card': 'Hanya admin & pengelola',
-    'invite_member': 'Hanya admin & pengelola',
-  };
-
   bool _isProcessing = false;
+
+  String _permissionLabel(bool allowed) =>
+      allowed ? 'Semua anggota' : 'Hanya admin & pengelola';
+
+  Future<void> _updateMemberPermission(
+    String key,
+    String title,
+    bool allowed,
+  ) async {
+    setState(() => _isProcessing = true);
+    final ok = await AppDataController.instance.updateBoardMemberPermission(
+      widget.boardId,
+      key,
+      allowed,
+    );
+    if (!mounted) return;
+    setState(() => _isProcessing = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? '$title diperbarui ke "${_permissionLabel(allowed)}"'
+              : 'Gagal menyimpan izin "$title". Pastikan Anda pengelola board dan migrasi database sudah dijalankan.',
+        ),
+        backgroundColor: ok ? AppColors.primary : AppColors.error,
+      ),
+    );
+  }
 
   Future<void> _updateBoardField(
     Map<String, dynamic> dbPayload, {
@@ -277,19 +299,26 @@ class _GeneralTabState extends State<GeneralTab> {
   }
 
   void _showPermissionDialog(String key, String title) {
+    final permissions = AppDataController.instance.getBoardMemberPermissions(
+      widget.boardId,
+    );
+    final current = permissions[key] ?? false;
+
     if (!widget.isManager) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$title diatur ke: ${_accessPermissions[key]} (Hanya Owner/Manager board yang dapat mengubah).',
+            '$title diatur ke: ${_permissionLabel(current)} (Hanya Owner/Manager board yang dapat mengubah).',
           ),
         ),
       );
       return;
     }
 
-    const options = ['Semua anggota', 'Hanya admin & pengelola'];
-    final current = _accessPermissions[key] ?? options[0];
+    const options = [
+      {'label': 'Semua anggota', 'value': true},
+      {'label': 'Hanya admin & pengelola', 'value': false},
+    ];
 
     showDialog(
       context: context,
@@ -303,7 +332,9 @@ class _GeneralTabState extends State<GeneralTab> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: options.map((opt) {
-            final selected = opt == current;
+            final bool allowed = opt['value'] as bool;
+            final String label = opt['label'] as String;
+            final selected = allowed == current;
             return ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(
@@ -313,23 +344,15 @@ class _GeneralTabState extends State<GeneralTab> {
                 color: selected ? AppColors.primary : AppColors.textMuted,
               ),
               title: Text(
-                opt,
+                label,
                 style: AppTextStyles.cardTitle.copyWith(
                   fontSize: 14,
                   color: selected ? AppColors.primary : AppColors.textPrimary,
                 ),
               ),
-              onTap: () {
-                setState(() {
-                  _accessPermissions[key] = opt;
-                });
+              onTap: () async {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('$title diperbarui ke "$opt"'),
-                    backgroundColor: AppColors.primary,
-                  ),
-                );
+                await _updateMemberPermission(key, title, allowed);
               },
             );
           }).toList(),
@@ -506,6 +529,8 @@ class _GeneralTabState extends State<GeneralTab> {
             : 'Board untuk mengelola tugas dan kegiatan.';
         final String privacy = board['privacy'] ?? 'Private';
         final int memberCount = (board['members'] as List?)?.length ?? 0;
+        final permissions = AppDataController.instance
+            .getBoardMemberPermissions(widget.boardId);
 
         return Stack(
           children: [
@@ -650,7 +675,9 @@ class _GeneralTabState extends State<GeneralTab> {
                       _buildAccessItem(
                         icon: Icons.add_circle_outline_rounded,
                         title: 'Izin Membuat Card',
-                        subtitle: _accessPermissions['create_card']!,
+                        subtitle: _permissionLabel(
+                          permissions['create_card'] ?? true,
+                        ),
                         onTap: () => _showPermissionDialog(
                           'create_card',
                           'Izin Membuat Card',
@@ -660,7 +687,9 @@ class _GeneralTabState extends State<GeneralTab> {
                       _buildAccessItem(
                         icon: Icons.edit_outlined,
                         title: 'Izin Mengedit Card',
-                        subtitle: _accessPermissions['edit_card']!,
+                        subtitle: _permissionLabel(
+                          permissions['edit_card'] ?? true,
+                        ),
                         onTap: () => _showPermissionDialog(
                           'edit_card',
                           'Izin Mengedit Card',
@@ -670,7 +699,9 @@ class _GeneralTabState extends State<GeneralTab> {
                       _buildAccessItem(
                         icon: Icons.delete_outline_rounded,
                         title: 'Izin Menghapus Card',
-                        subtitle: _accessPermissions['delete_card']!,
+                        subtitle: _permissionLabel(
+                          permissions['delete_card'] ?? false,
+                        ),
                         onTap: () => _showPermissionDialog(
                           'delete_card',
                           'Izin Menghapus Card',
@@ -680,7 +711,9 @@ class _GeneralTabState extends State<GeneralTab> {
                       _buildAccessItem(
                         icon: Icons.person_add_alt_1_outlined,
                         title: 'Izin Mengundang Anggota',
-                        subtitle: _accessPermissions['invite_member']!,
+                        subtitle: _permissionLabel(
+                          permissions['invite_member'] ?? false,
+                        ),
                         onTap: () => _showPermissionDialog(
                           'invite_member',
                           'Izin Mengundang Anggota',

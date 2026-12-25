@@ -5,6 +5,75 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../main.dart';
 
 class BoardService {
+  /// Default izin anggota biasa per board. Manager/Owner/Admin selalu lolos.
+  /// Nilai ini harus sama dengan default kolom `allow_member_*` di Supabase.
+  static const Map<String, bool> defaultMemberPermissions = {
+    'create_card': true,
+    'edit_card': true,
+    'delete_card': false,
+    'invite_member': false,
+  };
+
+  static const Map<String, String> _memberPermissionColumns = {
+    'create_card': 'allow_member_create_card',
+    'edit_card': 'allow_member_edit_card',
+    'delete_card': 'allow_member_delete_card',
+    'invite_member': 'allow_member_invite_member',
+  };
+
+  /// Membaca kolom izin dari baris tabel `boards` menjadi map yang dipakai UI.
+  static Map<String, bool> memberPermissionsFromRow(
+    Map<String, dynamic> boardRow,
+  ) {
+    final result = Map<String, bool>.from(defaultMemberPermissions);
+    for (final entry in _memberPermissionColumns.entries) {
+      final value = boardRow[entry.value];
+      if (value is bool) result[entry.key] = value;
+    }
+    return result;
+  }
+
+  /// Menyimpan satu izin anggota ke tabel `boards`.
+  static Future<bool> updateBoardMemberPermission({
+    required String boardId,
+    required String permission,
+    required bool allowed,
+  }) async {
+    final column = _memberPermissionColumns[permission];
+    if (column == null) return false;
+    try {
+      final res = await supabase
+          .from('boards')
+          .update({column: allowed})
+          .eq('id', boardId)
+          .select('id');
+      return res.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Menambah anggota berdasarkan email lewat RPC yang memeriksa izin
+  /// `invite_member` di server (termasuk lookup profil yang dibatasi RLS).
+  static Future<Map<String, dynamic>> inviteBoardMemberByEmail({
+    required String boardId,
+    required String email,
+  }) async {
+    try {
+      final res = await supabase.rpc(
+        'invite_board_member_by_email',
+        params: {'p_board_id': boardId, 'p_email': email.trim().toLowerCase()},
+      );
+      if (res is Map) return Map<String, dynamic>.from(res);
+      return {
+        'success': false,
+        'message': 'Respons server tidak valid saat mengundang anggota.',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Gagal mengundang anggota: $e'};
+    }
+  }
+
   /// Mengambil daftar board yang relevan dengan user dari Supabase
   /// - Jika 'Pembuat Board': mengambil semua board yang dia buat atau dia ikuti
   /// - Jika 'Anggota': mengambil semua board tempat dia terdaftar di board_members

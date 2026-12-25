@@ -127,6 +127,9 @@ class _MembersTabState extends State<MembersTab> {
   }
 
   void _showInviteMemberModal(String boardCode) {
+    final bool canInvite = AppDataController.instance.canInviteBoardMember(
+      widget.boardId,
+    );
     final emailCtrl = TextEditingController();
     bool isInviting = false;
     String? errorMessage;
@@ -142,6 +145,13 @@ class _MembersTabState extends State<MembersTab> {
         return StatefulBuilder(
           builder: (context, setModalState) {
             Future<void> inviteByEmail() async {
+              if (!canInvite) {
+                setModalState(() {
+                  errorMessage = 'Anda tidak memiliki izin mengundang anggota ke board ini.';
+                });
+                return;
+              }
+
               final email = emailCtrl.text.trim().toLowerCase();
               if (email.isEmpty) {
                 setModalState(() => errorMessage = 'Masukkan email anggota.');
@@ -154,38 +164,18 @@ class _MembersTabState extends State<MembersTab> {
               });
 
               try {
-                final foundUser = await supabase
-                    .from('profiles')
-                    .select('id, name, email')
-                    .ilike('email', email)
-                    .maybeSingle();
+                final result = await AppDataController.instance
+                    .inviteBoardMemberByEmail(widget.boardId, email);
 
-                if (foundUser == null) {
+                if (result['success'] != true) {
                   setModalState(() {
                     isInviting = false;
                     errorMessage =
-                        'Pengguna dengan email "$email" tidak ditemukan.';
+                        result['message']?.toString() ??
+                        'Gagal mengundang anggota.';
                   });
                   return;
                 }
-
-                final targetUserId = foundUser['id'].toString();
-                final alreadyMember = _members.any(
-                  (m) => m['userId'] == targetUserId,
-                );
-                if (alreadyMember) {
-                  setModalState(() {
-                    isInviting = false;
-                    errorMessage = 'Pengguna ini sudah tergabung di board.';
-                  });
-                  return;
-                }
-
-                await supabase.from('board_members').insert({
-                  'board_id': widget.boardId,
-                  'user_id': targetUserId,
-                  'role': 'Member',
-                });
 
                 await _fetchMembers();
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -193,7 +183,8 @@ class _MembersTabState extends State<MembersTab> {
                   ScaffoldMessenger.of(this.context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        '${foundUser['name']} berhasil ditambahkan ke board',
+                        result['message']?.toString() ??
+                            'Anggota berhasil ditambahkan ke board',
                       ),
                       backgroundColor: AppColors.primary,
                     ),
@@ -299,7 +290,7 @@ class _MembersTabState extends State<MembersTab> {
                       ],
                     ),
                   ),
-                  if (widget.isManager) ...[
+                  if (canInvite) ...[
                     const SizedBox(height: 18),
                     TextField(
                       controller: emailCtrl,
@@ -634,7 +625,21 @@ class _MembersTabState extends State<MembersTab> {
                     style: AppTextStyles.screenTitle.copyWith(fontSize: 16),
                   ),
                   OutlinedButton.icon(
-                    onPressed: () => _showInviteMemberModal(boardCode),
+                    onPressed: () {
+                      if (!AppDataController.instance.canInviteBoardMember(
+                        widget.boardId,
+                      )) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Anda tidak memiliki izin mengundang anggota ke board ini.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      _showInviteMemberModal(boardCode);
+                    },
                     icon: const Icon(Icons.add, size: 16),
                     label: const Text(
                       'Undang Anggota',

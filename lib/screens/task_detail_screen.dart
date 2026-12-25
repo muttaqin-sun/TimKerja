@@ -559,6 +559,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     );
   }
 
+  void _showEditPermissionSnackBar() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Anda tidak memiliki izin mengedit task di board ini. Hubungi Owner/Manager board.',
+        ),
+        backgroundColor: AppColors.error,
+      ),
+    );
+  }
+
   void _showRevisionDialog() {
     final noteCtrl = TextEditingController();
     showDialog(
@@ -1795,6 +1807,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
         final bool isOverdue = AppDataController.instance.isTaskOverdue(task);
         final bool isLockedForMember = isOverdue && !isManager;
+        final bool canEditTask = AppDataController.instance.canUserEditTask(
+          widget.taskId,
+        );
+        final bool isEditBlocked = isLockedForMember || !canEditTask;
+
+        void showEditBlocked() {
+          if (isLockedForMember) {
+            _showLockedSnackBar();
+          } else {
+            _showEditPermissionSnackBar();
+          }
+        }
 
         final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
         final bool isEditingSubtask = _subtaskFocusNode.hasFocus;
@@ -1864,7 +1888,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                           children: [
                             // 1. KARTU COVER (Persegi ini yang berubah warna saat dipilih)
                             GestureDetector(
-                              onTap: isLockedForMember
+                              onTap: isEditBlocked
                                   ? null
                                   : () => _showCoverSettingsModal(task),
                               child: AnimatedContainer(
@@ -1922,7 +1946,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                           color: coverTextColor,
                                         ),
                                       ),
-                                      if (!isLockedForMember) ...[
+                                      if (!isEditBlocked) ...[
                                         const SizedBox(width: 6),
                                         Icon(
                                           Icons.edit_outlined,
@@ -1956,8 +1980,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                 children: [
                                   GestureDetector(
                                     onTap: () {
-                                      if (isLockedForMember) {
-                                        _showLockedSnackBar();
+                                      if (isEditBlocked) {
+                                        showEditBlocked();
                                         return;
                                       }
                                       AppDataController.instance
@@ -2304,8 +2328,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                       SizedBox(
                                         width: double.infinity,
                                         child: ElevatedButton.icon(
-                                          onPressed: isLockedForMember
-                                              ? _showLockedSnackBar
+                                          onPressed: isEditBlocked
+                                              ? showEditBlocked
                                               : () async {
                                                   await AppDataController
                                                       .instance
@@ -2375,7 +2399,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                             TextField(
                               controller: _descCtrl,
                               focusNode: _descFocusNode,
-                              readOnly: isLockedForMember,
+                              readOnly: isEditBlocked,
                               maxLines: 4,
                               style: AppTextStyles.inputText.copyWith(
                                 fontSize: 13.5,
@@ -2409,7 +2433,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                               ),
                             ),
 
-                            if (_isEditingDesc && !isLockedForMember) ...[
+                            if (_isEditingDesc && !isEditBlocked) ...[
                               const SizedBox(height: 8),
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.end,
@@ -2480,8 +2504,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                             const SizedBox(height: 8),
                             InkWell(
                               onTap: () {
-                                if (isLockedForMember) {
-                                  _showLockedSnackBar();
+                                if (isEditBlocked) {
+                                  showEditBlocked();
                                   return;
                                 }
                                 _showStartDateDialog(task);
@@ -2547,8 +2571,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                             const SizedBox(height: 8),
                             InkWell(
                               onTap: () {
-                                if (isLockedForMember) {
-                                  _showLockedSnackBar();
+                                if (isEditBlocked) {
+                                  showEditBlocked();
                                   return;
                                 }
                                 _showDueDateDialog(task);
@@ -2626,8 +2650,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                   icon: const Icon(Icons.add_rounded, size: 22),
                                   color: AppColors.primary,
                                   onPressed: () {
-                                    if (isLockedForMember) {
-                                      _showLockedSnackBar();
+                                    if (isEditBlocked) {
+                                      showEditBlocked();
                                       return;
                                     }
                                     _showAttachmentBottomSheet();
@@ -2697,8 +2721,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                 child: Row(
                                   children: [
                                     GestureDetector(
-                                      onTap: isLockedForMember
-                                          ? _showLockedSnackBar
+                                      onTap: isEditBlocked
+                                          ? showEditBlocked
                                           : () => AppDataController.instance
                                                 .toggleSubtask(
                                                   widget.taskId,
@@ -2752,8 +2776,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                         size: 18,
                                       ),
                                       color: AppColors.textMuted,
-                                      onPressed: isLockedForMember
-                                          ? _showLockedSnackBar
+                                      onPressed: isEditBlocked
+                                          ? showEditBlocked
                                           : () {
                                               AppDataController.instance
                                                   .deleteSubtask(
@@ -2769,8 +2793,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                             Row(
                               children: [
                                 InkWell(
-                                  onTap: isLockedForMember
-                                      ? _showLockedSnackBar
+                                  onTap: isEditBlocked
+                                      ? showEditBlocked
                                       : _addSubtask,
                                   borderRadius: BorderRadius.circular(12),
                                   child: const Padding(
@@ -2787,10 +2811,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                                   child: TextField(
                                     controller: _subtaskCtrl,
                                     focusNode: _subtaskFocusNode,
-                                    enabled: !isLockedForMember,
+                                    enabled: !isEditBlocked,
                                     decoration: InputDecoration(
                                       hintText: isLockedForMember
                                           ? 'Subtask terkunci (melewati deadline)'
+                                          : !canEditTask
+                                          ? 'Anda tidak memiliki izin mengedit task'
                                           : 'Tambah subtask...',
                                       hintStyle: AppTextStyles.cardSubtitle
                                           .copyWith(fontSize: 13.5),

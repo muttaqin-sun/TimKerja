@@ -1010,10 +1010,13 @@ class _BoardScreenState extends State<BoardScreen> {
         final String taskId = task['id']?.toString() ?? '';
 
         if (!AppDataController.instance.canUserEditTask(taskId)) {
+          final bool overdue = AppDataController.instance.isTaskOverdue(task);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                'Tugas melewati batas waktu dan dikunci. Hubungi Manager untuk memperpanjang tenggat.',
+                overdue
+                    ? 'Tugas melewati batas waktu dan dikunci. Hubungi Manager untuk memperpanjang tenggat.'
+                    : 'Anda tidak memiliki izin mengedit task di board ini.',
               ),
               backgroundColor: AppColors.error,
             ),
@@ -1208,38 +1211,54 @@ class _BoardScreenState extends State<BoardScreen> {
 
                     const SizedBox(height: 8),
 
-                    // Tombol Tambah Task (Merespon Status Kunci)
-                    SizedBox(
-                      width: double.infinity,
-                      child: TextButton(
-                        onPressed: () {
-                          if (isLocked) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Kolom ini dikunci. Anda tidak bisa menambahkan task baru.',
-                                ),
+                    // Tombol Tambah Task (Merespon Status Kunci & Izin Board)
+                    Builder(
+                      builder: (context) {
+                        final bool canCreateTask = AppDataController.instance
+                            .canCreateTask(widget.boardId);
+                        final bool isAddBlocked = isLocked || !canCreateTask;
+                        return SizedBox(
+                          width: double.infinity,
+                          child: TextButton(
+                            onPressed: () {
+                              if (isLocked) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Kolom ini dikunci. Anda tidak bisa menambahkan task baru.',
+                                    ),
+                                  ),
+                                );
+                              } else if (!canCreateTask) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Anda tidak memiliki izin membuat task di board ini.',
+                                    ),
+                                    backgroundColor: AppColors.error,
+                                  ),
+                                );
+                              } else {
+                                _showAddTaskModal(title);
+                              }
+                            },
+                            style: TextButton.styleFrom(
+                              backgroundColor: AppColors.surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: AppRadius.roundedMd,
                               ),
-                            );
-                          } else {
-                            _showAddTaskModal(title);
-                          }
-                        },
-                        style: TextButton.styleFrom(
-                          backgroundColor: AppColors.surface,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: AppRadius.roundedMd,
+                            ),
+                            child: Text(
+                              '+ Tambah Task',
+                              style: AppTextStyles.cardSubtitle.copyWith(
+                                color: isAddBlocked
+                                    ? AppColors.textMuted.withOpacity(0.5)
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          '+ Tambah Task',
-                          style: AppTextStyles.cardSubtitle.copyWith(
-                            color: isLocked
-                                ? AppColors.textMuted.withOpacity(0.5)
-                                : AppColors.textPrimary,
-                          ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -1467,7 +1486,10 @@ class _BoardScreenState extends State<BoardScreen> {
       child: cardContent(),
     );
 
-    if (isLocked) {
+    final bool canEditTask = AppDataController.instance.canUserEditTask(
+      task['id'].toString(),
+    );
+    if (isLocked || !canEditTask) {
       return taskCard;
     }
 
