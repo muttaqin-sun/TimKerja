@@ -10,6 +10,7 @@ class AppPreferences {
   AppPreferences._();
 
   static const String themeModeKey = 'app_theme_mode';
+  static const String textSizeKey = 'app_text_size';
   static const String rememberMeKey = 'app_remember_me';
   static const String savedEmailKey = 'app_saved_email';
 

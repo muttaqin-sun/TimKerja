@@ -10,11 +10,10 @@ class AppearanceScreen extends StatefulWidget {
 }
 
 class _AppearanceScreenState extends State<AppearanceScreen> {
-  String _selectedSize = 'Normal';
-
   @override
   Widget build(BuildContext context) {
     final isDarkMode = AppThemeController.instance.isDarkMode;
+    final selectedTextSize = AppThemeController.instance.textSize;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -86,11 +85,29 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
 
           Row(
             children: [
-              Expanded(child: _buildTextSizeCard('Kecil', 12)),
+              Expanded(
+                child: _buildTextSizeCard(
+                  AppTextSize.small,
+                  12,
+                  selectedTextSize,
+                ),
+              ),
               const SizedBox(width: 12),
-              Expanded(child: _buildTextSizeCard('Normal', 16)),
+              Expanded(
+                child: _buildTextSizeCard(
+                  AppTextSize.normal,
+                  16,
+                  selectedTextSize,
+                ),
+              ),
               const SizedBox(width: 12),
-              Expanded(child: _buildTextSizeCard('Besar', 22)),
+              Expanded(
+                child: _buildTextSizeCard(
+                  AppTextSize.large,
+                  22,
+                  selectedTextSize,
+                ),
+              ),
             ],
           ),
         ],
@@ -175,10 +192,17 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
     );
   }
 
-  Widget _buildTextSizeCard(String title, double iconSize) {
-    bool isSelected = _selectedSize == title;
+  Widget _buildTextSizeCard(
+    AppTextSize size,
+    double iconSize,
+    AppTextSize selectedSize,
+  ) {
+    final isSelected = selectedSize == size;
     return GestureDetector(
-      onTap: () => setState(() => _selectedSize = title),
+      onTap: () {
+        AppThemeController.instance.setTextSize(size);
+        setState(() {});
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 20),
         decoration: BoxDecoration(
@@ -200,7 +224,10 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Text(title, style: AppTextStyles.cardTitle.copyWith(fontSize: 13)),
+            Text(
+              size.label,
+              style: AppTextStyles.cardTitle.copyWith(fontSize: 13),
+            ),
             const SizedBox(height: 12),
             Container(
               width: 16,

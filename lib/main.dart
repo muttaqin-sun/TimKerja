@@ -20,6 +20,7 @@ Future<void> main() async {
   // Supabase diinisialisasi agar sesi bisa dipulihkan/diabaikan dengan tepat.
   await AppPreferences.init();
   await AppThemeController.instance.loadSavedThemeMode();
+  await AppThemeController.instance.loadSavedTextSize();
 
   final storage = RememberMeLocalStorage(
     persistSessionKey:
@@ -75,6 +76,17 @@ class TimkerjaApp extends StatelessWidget {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: AppThemeController.instance.themeMode,
+          builder: (context, child) {
+            final mediaQuery = MediaQuery.of(context);
+            return MediaQuery(
+              data: mediaQuery.copyWith(
+                textScaler: TextScaler.linear(
+                  AppThemeController.instance.textScaleFactor,
+                ),
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: session != null
               ? const MainNavigationScreen()
               : const SplashScreen(),

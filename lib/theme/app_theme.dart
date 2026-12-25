@@ -6,6 +6,18 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../services/app_preferences.dart';
 
+/// Pilihan ukuran teks aplikasi relatif terhadap ukuran normal (medium).
+enum AppTextSize {
+  small(label: 'Kecil', scaleFactor: 0.9),
+  normal(label: 'Normal', scaleFactor: 1.0),
+  large(label: 'Besar', scaleFactor: 1.2);
+
+  const AppTextSize({required this.label, required this.scaleFactor});
+
+  final String label;
+  final double scaleFactor;
+}
+
 /// Centralized Theme Mode Controller for Timkerja app.
 /// Allows toggling and observing light/dark theme anywhere in the app.
 class AppThemeController extends ChangeNotifier {
@@ -13,9 +25,12 @@ class AppThemeController extends ChangeNotifier {
   AppThemeController._internal();
 
   ThemeMode _themeMode = ThemeMode.light;
+  AppTextSize _textSize = AppTextSize.normal;
 
   ThemeMode get themeMode => _themeMode;
   bool get isDarkMode => _themeMode == ThemeMode.dark;
+  AppTextSize get textSize => _textSize;
+  double get textScaleFactor => _textSize.scaleFactor;
 
   /// Pulihkan pilihan tema terakhir saat aplikasi dibuka.
   Future<void> loadSavedThemeMode() async {
@@ -32,6 +47,21 @@ class AppThemeController extends ChangeNotifier {
     }
   }
 
+  /// Pulihkan pilihan ukuran teks terakhir saat aplikasi dibuka.
+  Future<void> loadSavedTextSize() async {
+    final saved = await AppPreferences.getString(AppPreferences.textSizeKey);
+    final size = switch (saved) {
+      'small' => AppTextSize.small,
+      'large' => AppTextSize.large,
+      'normal' => AppTextSize.normal,
+      _ => AppTextSize.normal,
+    };
+    if (_textSize != size) {
+      _textSize = size;
+      notifyListeners();
+    }
+  }
+
   void setThemeMode(ThemeMode mode) {
     if (_themeMode != mode) {
       _themeMode = mode;
@@ -42,6 +72,16 @@ class AppThemeController extends ChangeNotifier {
           ThemeMode.system => 'system',
           ThemeMode.light => 'light',
         }),
+      );
+    }
+  }
+
+  void setTextSize(AppTextSize size) {
+    if (_textSize != size) {
+      _textSize = size;
+      notifyListeners();
+      unawaited(
+        AppPreferences.setString(AppPreferences.textSizeKey, size.name),
       );
     }
   }
