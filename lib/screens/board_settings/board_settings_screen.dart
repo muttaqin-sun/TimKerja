@@ -51,19 +51,6 @@ class _BoardSettingsScreenState extends State<BoardSettingsScreen>
     super.dispose();
   }
 
-  void _saveGeneralTabChanges() {
-    // Dipanggil saat tombol centang kanan atas di-tap
-    // Logika penyimpanan data umum di-handle oleh AppDataController
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Pengaturan umum board berhasil disimpan'),
-        duration: Duration(seconds: 2),
-        backgroundColor: AppColors.primary,
-      ),
-    );
-    Navigator.pop(context);
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -130,15 +117,10 @@ class _BoardSettingsScreenState extends State<BoardSettingsScreen>
                               ),
                             ],
                           ),
-                          IconButton(
-                            icon: Icon(
-                              Icons.check_rounded,
-                              color: AppColors.primary,
-                              size: 26,
-                            ),
-                            tooltip: 'Simpan Perubahan Tab Umum',
-                            onPressed: _saveGeneralTabChanges,
-                          ),
+                          // Setiap perubahan di tiap tab sudah langsung disimpan
+                          // ke Supabase. Penyeimbang lebar tombol back agar judul
+                          // tetap di tengah, tanpa tombol simpan palsu.
+                          const SizedBox(width: 48),
                         ],
                       ),
                     ),
