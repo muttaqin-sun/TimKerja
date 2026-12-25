@@ -452,23 +452,39 @@ class TaskService {
     await supabase.from('task_attachments').delete().eq('id', attachmentId);
   }
 
-  /// Tugaskan anggota board ke task
-  static Future<void> assignTaskMember({
+  /// Tugaskan satu anggota board ke task.
+  ///
+  /// Mengembalikan `true` bila anggota sudah ada atau berhasil ditambahkan,
+  /// dan `false` bila operasi database gagal (misalnya karena RLS/izin).
+  static Future<bool> assignTaskMember({
     required String taskId,
     required String userId,
   }) async {
-    final existing = await supabase
-        .from('task_members')
-        .select('id')
-        .eq('task_id', taskId)
-        .eq('user_id', userId)
-        .maybeSingle();
+    if (userId.isEmpty) return false;
+    try {
+      final existing = await supabase
+          .from('task_members')
+          .select('id')
+          .eq('task_id', taskId)
+          .eq('user_id', userId)
+          .maybeSingle();
 
-    if (existing == null) {
+      if (existing != null) return true;
+
       await supabase.from('task_members').insert({
         'task_id': taskId,
         'user_id': userId,
       });
+      return true;
+    } on PostgrestException catch (e) {
+      // 23505 = unique violation, artinya anggota sudah terdaftar (misalnya
+      // karena dua permintaan berjalan bersamaan).
+      if (e.code == '23505') return true;
+      debugPrint('ERROR assignTaskMember [$taskId]: $e');
+      return false;
+    } catch (e) {
+      debugPrint('ERROR assignTaskMember [$taskId]: $e');
+      return false;
     }
   }
 

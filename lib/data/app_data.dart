@@ -17,6 +17,18 @@ import 'dart:core';
 import 'dart:io';
 import 'dart:async';
 
+/// Hasil penyimpanan jadwal (due date) task beserta aksi "Add me to the card".
+enum TaskDueDateUpdateResult {
+  /// Jadwal berhasil disimpan (dan anggota berhasil ditambahkan bila diminta).
+  success,
+
+  /// Jadwal berhasil disimpan, tetapi penambahan diri ke anggota kartu gagal.
+  successAddSelfFailed,
+
+  /// Penyimpanan jadwal ke database gagal; state lokal tidak diubah.
+  failed,
+}
+
 class AppDataController extends ChangeNotifier {
   static final AppDataController instance = AppDataController._internal();
   AppDataController._internal();
@@ -698,7 +710,7 @@ class AppDataController extends ChangeNotifier {
     final userId = currentUserProfile['id']?.toString() ?? '';
     if (userId.isEmpty) return;
 
-    await LocalNotificationService.requestPermission();
+    await LocalNotificationService.init();
     await refreshNotifications();
 
     if (_notifChannel != null) {
@@ -1267,6 +1279,54 @@ class AppDataController extends ChangeNotifier {
     return !isTaskOverdue(task);
   }
 
+  /// Mengubah nilai pilihan reminder per task menjadi jarak waktu sebelum
+  /// tenggat. Nilai kosong/legacy/tidak dikenal dianggap 1 hari sebelumnya.
+  static Duration reminderLeadTimeFor(String? reminder) {
+    final value = (reminder ?? '').trim().toLowerCase();
+    if (value.isEmpty) return const Duration(days: 1);
+
+    if (value.contains('tenggat') ||
+        value.contains('saat') ||
+        value.contains('on due') ||
+        value.contains('at due')) {
+      return Duration.zero;
+    }
+
+    final match = RegExp(r'(\d+)').firstMatch(value);
+    final amount = int.tryParse(match?.group(1) ?? '') ?? 1;
+    if (value.contains('menit') || value.contains('minute')) {
+      return Duration(minutes: amount);
+    }
+    if (value.contains('jam') || value.contains('hour')) {
+      return Duration(hours: amount);
+    }
+    if (value.contains('hari') || value.contains('day')) {
+      return Duration(days: amount);
+    }
+    return const Duration(days: 1);
+  }
+
+  String _formatDeadlineRemaining(Duration remaining) {
+    if (remaining.inMinutes < 1) return 'kurang dari 1 menit';
+    if (remaining.inHours < 1) return '${remaining.inMinutes} menit';
+    if (remaining.inDays < 1) return '${remaining.inHours} jam';
+    return '${remaining.inDays} hari';
+  }
+
+  String _buildDueReminderSubtitle({
+    required String taskTitle,
+    required bool overdue,
+    required Duration remaining,
+  }) {
+    if (overdue) {
+      return 'Tugas "$taskTitle" telah melewati batas waktu dan dikunci untuk anggota.';
+    }
+    if (remaining <= Duration.zero) {
+      return 'Tugas "$taskTitle" mencapai tenggat waktu sekarang.';
+    }
+    return 'Tugas "$taskTitle" akan berakhir dalam ${_formatDeadlineRemaining(remaining)}.';
+  }
+
   /// Periksa tenggat seluruh tugas pada board dan kirim notifikasi kategori 'Due Dates'
   Future<void> checkAndNotifyTaskDeadlines(String boardId) async {
     final board = boards.firstWhere(
@@ -1288,10 +1348,15 @@ class AppDataController extends ChangeNotifier {
       final dueDt = parseTaskDueDateTime(task);
       if (dueDt == null) continue;
 
-      final bool overdue = now.isAfter(dueDt);
-      final bool approaching = !overdue && dueDt.difference(now).inHours < 24;
+      final String reminder =
+          task['reminder']?.toString() ?? '1 hari sebelumnya';
+      final Duration leadTime = reminderLeadTimeFor(reminder);
+      final DateTime triggerAt = dueDt.subtract(leadTime);
 
-      if (!overdue && !approaching) continue;
+      // Belum mencapai ambang pengingat yang dipilih untuk task ini.
+      if (now.isBefore(triggerAt)) continue;
+
+      final bool overdue = now.isAfter(dueDt);
 
       final String taskId = task['id'].toString();
       final String taskTitle = task['title']?.toString() ?? 'Tugas';
@@ -1315,9 +1380,11 @@ class AppDataController extends ChangeNotifier {
         title: overdue
             ? 'Tenggat Terlewat ($boardTitle)'
             : 'Mendekati Tenggat ($boardTitle)',
-        subtitle: overdue
-            ? 'Tugas "$taskTitle" telah melewati batas waktu dan dikunci untuk anggota.'
-            : 'Tugas "$taskTitle" akan berakhir dalam kurang dari 24 jam.',
+        subtitle: _buildDueReminderSubtitle(
+          taskTitle: taskTitle,
+          overdue: overdue,
+          remaining: dueDt.difference(now),
+        ),
         type: 'Due Dates',
         priority: 'High',
         boardId: boardId,
@@ -2550,41 +2617,111 @@ class AppDataController extends ChangeNotifier {
     await TaskService.deleteTaskAttachment(attachmentId);
   }
 
-  Future<void> setTaskDueDate(
+  Future<TaskDueDateUpdateResult> setTaskDueDate(
     String taskId,
     String date,
     String time,
     String reminder,
     bool addMeToCard,
   ) async {
-    if (!canUserEditTask(taskId)) return;
-    final task = tasks.firstWhere(
-      (t) => (t as Map)['id'] == taskId,
-      orElse: () => <String, dynamic>{},
+    if (!canUserEditTask(taskId)) {
+      return TaskDueDateUpdateResult.failed;
+    }
+    final int idx = tasks.indexWhere(
+      (t) => (t as Map)['id']?.toString() == taskId,
     );
-    if (task.isNotEmpty) {
-      final taskMap = task as Map;
-      taskMap['dueDate'] = date;
-      taskMap['dueTime'] = time;
-      taskMap['reminder'] = reminder;
-      taskMap['addMeToCard'] = addMeToCard;
-      taskMap['dueNotified'] = false; // Reset penanda notifikasi lokal
-      if (date != 'Tanggal') taskMap['date'] = date;
-      notifyListeners(); // UI langsung terbuka kuncinya saat ini juga
+    if (idx == -1) return TaskDueDateUpdateResult.failed;
 
-      await TaskService.updateTaskDetails(taskId, {
+    final Map taskMap = tasks[idx] as Map;
+    final String boardId = taskMap['boardId']?.toString() ?? '';
+    final String myId = currentUserProfile['id']?.toString() ?? '';
+    final List<dynamic> currentMembers = List<dynamic>.from(
+      (taskMap['members'] as List?) ?? const [],
+    );
+    final bool alreadyMember =
+        myId.isNotEmpty &&
+        currentMembers.any((m) => m is Map && m['userId']?.toString() == myId);
+    final bool shouldAddSelf = addMeToCard && !alreadyMember;
+
+    // 1. Simpan jadwal ke Supabase terlebih dahulu.
+    try {
+      final bool saved = await TaskService.updateTaskDetails(taskId, {
         'due_date': date == 'Tanggal' ? null : date,
         'due_time': time == 'Waktu' ? null : time,
         'reminder': reminder,
         'add_me_to_card': addMeToCard,
         'due_notified': false, // Reset penanda notifikasi di Supabase
       });
+      if (!saved) return TaskDueDateUpdateResult.failed;
+    } catch (e) {
+      debugPrint('ERROR setTaskDueDate [$taskId]: $e');
+      return TaskDueDateUpdateResult.failed;
+    }
 
-      // Cek ulang jika tenggat baru berjarak < 24 jam dari sekarang
-      final String boardId = taskMap['boardId']?.toString() ?? '';
-      if (boardId.isNotEmpty) {
-        await checkAndNotifyTaskDeadlines(boardId);
+    // 2. Jika "Add me to the card" dicentang, jadikan user saat ini anggota
+    //    task tanpa mengubah anggota lain.
+    bool addSelfFailed = false;
+    if (shouldAddSelf) {
+      final bool assigned = await TaskService.assignTaskMember(
+        taskId: taskId,
+        userId: myId,
+      );
+      if (assigned) {
+        final board = boards.firstWhere(
+          (b) => b['id']?.toString() == boardId,
+          orElse: () => <String, dynamic>{},
+        );
+        final List boardMembers = (board['members'] as List?) ?? const [];
+        Map<String, dynamic> matchedMember = <String, dynamic>{};
+        for (final m in boardMembers) {
+          if (m is Map && m['userId']?.toString() == myId) {
+            matchedMember = Map<String, dynamic>.from(m);
+            break;
+          }
+        }
+        final dynamic profileColor = currentUserProfile['avatarColor'];
+        currentMembers.add(<String, dynamic>{
+          'userId': myId,
+          'name':
+              matchedMember['name']?.toString() ??
+              currentUserProfile['name']?.toString() ??
+              'Saya',
+          'color':
+              matchedMember['color'] ??
+              (profileColor is int ? profileColor : 0xFF0F766E),
+        });
+        taskMap['members'] = currentMembers;
+      } else {
+        addSelfFailed = true;
+        // Jangan biarkan flag add_me_to_card bernilai true bila user gagal
+        // ditambahkan ke kartu.
+        try {
+          await TaskService.updateTaskDetails(taskId, {
+            'add_me_to_card': false,
+          });
+        } catch (e) {
+          debugPrint('ERROR reset add_me_to_card [$taskId]: $e');
+        }
+        await _reloadTaskMembersFromServer(taskId);
       }
     }
+
+    // 3. Perbarui state lokal setelah database sukses.
+    taskMap['dueDate'] = date;
+    taskMap['dueTime'] = time;
+    taskMap['reminder'] = reminder;
+    taskMap['addMeToCard'] = addSelfFailed ? false : addMeToCard;
+    taskMap['dueNotified'] = false; // Reset penanda notifikasi lokal
+    if (date != 'Tanggal') taskMap['date'] = date;
+    notifyListeners();
+
+    // 4. Cek ulang apakah jadwal baru sudah mencapai ambang pengingatnya.
+    if (boardId.isNotEmpty) {
+      await checkAndNotifyTaskDeadlines(boardId);
+    }
+
+    return addSelfFailed
+        ? TaskDueDateUpdateResult.successAddSelfFailed
+        : TaskDueDateUpdateResult.success;
   }
 }

@@ -963,6 +963,17 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     String localTimeText = task['dueTime'] ?? "Waktu";
     String localReminder = task['reminder'] ?? "1 hari sebelumnya";
     bool localAddMe = task['addMeToCard'] ?? false;
+    bool isSaving = false;
+    String? errorText;
+
+    final String currentUserId =
+        AppDataController.instance.currentUserProfile['id']?.toString() ?? '';
+    final List taskMembers = (task['members'] as List?) ?? const [];
+    final bool isAlreadyMember =
+        currentUserId.isNotEmpty &&
+        taskMembers.any(
+          (m) => m is Map && m['userId']?.toString() == currentUserId,
+        );
 
     showDialog(
       context: context,
@@ -1113,19 +1124,43 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                         height: 24,
                         width: 24,
                         child: Checkbox(
-                          value: localAddMe,
+                          value: isAlreadyMember ? true : localAddMe,
                           activeColor: Colors.blue,
-                          onChanged: (val) =>
-                              setModalState(() => localAddMe = val ?? false),
+                          onChanged: isAlreadyMember || isSaving
+                              ? null
+                              : (val) => setModalState(
+                                  () => localAddMe = val ?? false,
+                                ),
                         ),
                       ),
                     ],
                   ),
+                  if (isAlreadyMember)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'You are already on this card.',
+                        style: AppTextStyles.cardSubtitle.copyWith(
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  if (errorText != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        errorText!,
+                        style: AppTextStyles.cardSubtitle.copyWith(
+                          fontSize: 12,
+                          color: AppColors.error,
+                        ),
+                      ),
+                    ),
                 ],
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: isSaving ? null : () => Navigator.pop(context),
                   child: const Text(
                     'CANCEL',
                     style: TextStyle(
@@ -1135,35 +1170,86 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                   ),
                 ),
                 TextButton(
-                  onPressed: () {
-                    if (localDateText == 'Hari ini' ||
-                        localDateText == 'Besok' ||
-                        localDateText == 'Minggu Depan') {
-                      final resolved = _resolvePresetDateTime(
-                        selectedDateOption: localDateText,
-                        currentTimeText: localTimeText,
-                      );
-                      localDateText = resolved['date']!;
-                      localTimeText = resolved['time']!;
-                    }
-                    localTimeText = _resolvePresetTime(localTimeText);
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (localDateText == 'Hari ini' ||
+                              localDateText == 'Besok' ||
+                              localDateText == 'Minggu Depan') {
+                            final resolved = _resolvePresetDateTime(
+                              selectedDateOption: localDateText,
+                              currentTimeText: localTimeText,
+                            );
+                            localDateText = resolved['date']!;
+                            localTimeText = resolved['time']!;
+                          }
+                          localTimeText = _resolvePresetTime(localTimeText);
 
-                    AppDataController.instance.setTaskDueDate(
-                      widget.taskId,
-                      localDateText,
-                      localTimeText,
-                      localReminder,
-                      localAddMe,
-                    );
-                    Navigator.pop(context);
-                  },
-                  child: const Text(
-                    'DONE',
-                    style: TextStyle(
-                      color: Colors.blue,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+                          setModalState(() {
+                            isSaving = true;
+                            errorText = null;
+                          });
+                          final navigator = Navigator.of(context);
+                          final messenger = ScaffoldMessenger.of(this.context);
+                          final shouldAddSelf = localAddMe && !isAlreadyMember;
+
+                          final result = await AppDataController.instance
+                              .setTaskDueDate(
+                                widget.taskId,
+                                localDateText,
+                                localTimeText,
+                                localReminder,
+                                localAddMe,
+                              );
+                          if (!mounted || !context.mounted) return;
+
+                          if (result == TaskDueDateUpdateResult.failed) {
+                            setModalState(() {
+                              isSaving = false;
+                              errorText =
+                                  'Failed to save schedule. Please try again.';
+                            });
+                            return;
+                          }
+
+                          navigator.pop();
+                          if (result ==
+                              TaskDueDateUpdateResult.successAddSelfFailed) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Jadwal tersimpan, tetapi gagal menambahkan Anda ke kartu. Coba lagi atau hubungi Manager.',
+                                ),
+                                backgroundColor: AppColors.warning,
+                              ),
+                            );
+                          } else if (shouldAddSelf) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Jadwal disimpan dan Anda ditambahkan ke kartu.',
+                                ),
+                                backgroundColor: AppColors.primary,
+                              ),
+                            );
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          height: 16,
+                          width: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.blue,
+                          ),
+                        )
+                      : const Text(
+                          'DONE',
+                          style: TextStyle(
+                            color: Colors.blue,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                 ),
               ],
             );
