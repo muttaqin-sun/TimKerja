@@ -32,10 +32,10 @@ Setiap modul fungsional dikerjakan pada cabang terpisah yang dibuat dari `develo
 | `feature/profile` | Pembaruan profil pengguna, foto avatar, dan inisial otomatis. | Selesai |
 | `feature/board` | Pembuatan *board*, pembangkitan kode undangan, *join board*, dan pengaturan *board*. | Selesai |
 | `feature/task` | Kolom Kanban, *drag-and-drop* *realtime*, serta seluruh fitur `TaskDetailScreen` (cover, jadwal, subtask, komentar, dan lampiran Storage/Viewer). | Selesai |
-| `feature/chat` | Ruang diskusi *real-time* per *board* (`BoardChatScreen`). | Integrasi |
-| `feature/poll` | Pembuatan jajak pendapat dan pemungutan suara anggota *board*. | Rencana |
-| `feature/storage` | Manajemen berkas umum tingkat *board* (`FilesTab`) dan ekspor laporan PDF (`ReportsTab`). | Rencana |
-| `feature/notification` | Pusat notifikasi aktivitas *real-time* dan pemicu otomatis database. | Rencana |
+| `feature/chat` | Ruang diskusi *real-time* per *board* (`BoardChatScreen`) dan deteksi @mention. | Selesai |
+| `feature/poll` | Pembuatan jajak pendapat, pemungutan suara anggota *board*, batas waktu, dan sinkronisasi *realtime*. | Selesai |
+| `feature/storage` | Pusat berkas yang mengagregasi lampiran tugas (`FilesTab`), cover board, avatar, dan ekspor laporan PDF (`ReportsTab`). | Selesai |
+| `feature/notification` | Pusat notifikasi aktivitas *real-time*, notifikasi sistem perangkat, deep-link task, dan pemicu otomatis database. | Selesai |
 
 ### C. Branch Pemeliharaan & Rilis (Sementara)
 * **`bugfix/<nama-bug>`**: Dibuat dari `develop` untuk memperbaiki *bug* yang ditemukan saat pengujian integrasi (contoh: `bugfix/task-leakage-rls`), lalu di-*merge* kembali ke `develop`.
@@ -99,7 +99,7 @@ Dilakukan setelah seluruh modul terintegrasi di `develop` dan diuji tanpa galat:
 git checkout main
 git pull origin main
 git merge --no-ff develop
-git tag -a v1.0.0 -m "Rilis versi 1.0.0 TimKerja"
+git tag -a v1.2.0 -m "Rilis versi 1.2.0 TimKerja"
 git push origin main --tags
 ```
 

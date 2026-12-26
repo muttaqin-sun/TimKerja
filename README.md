@@ -1,50 +1,73 @@
 # TimKerja
 
-## Overview & Architecture
-- **Flutter application** using a single‑page architecture.
-- Core data is managed by **`AppDataController`**, a singleton that holds the hierarchy:
-  - **Board** → **List** (custom name, e.g., To Do, Review, …) → **Task** → **Sub‑task**.
-- UI screens are placed under `lib/screens/`.  The **Board screen** (`board_screen.dart`) displays the board and now contains the PDF‑export button.
-- **PDF generation** is encapsulated in `lib/services/pdf_report_service.dart`.  It constructs a `pw.Document` using the `pdf` package and previews/saves it via the `printing` package.
-- Assets for the PDF (logo, branding) are stored in `assets/images/report/`.
+**TimKerja** adalah aplikasi manajemen proyek dan kolaborasi tim berbasis Kanban yang dibangun dengan **Flutter** dan **Supabase**. Versi aplikasi saat ini: **v1.2.0 (build 4)**.
 
-## PDF Report Generation Flow
-1. **User action** – In the board header’s three‑dot menu the user selects **“Unduh Laporan PDF”**.
-2. The UI calls `PdfReportService.generateReport(board)`.
-3. The service builds a multi‑page PDF:
-   - **Cover page** with the TIMKERJA logo (`assets/images/report/logo_timkerja.png`), project title, board name, and generation date.
-   - **Summary table** automatically calculated from the board → list → task → sub‑task hierarchy (total tasks, completed tasks, sub‑task progress).
-   - **Detail sections** listing each list, its tasks and sub‑tasks.
-   - Charts are omitted for now (future enhancement).
-4. The PDF is sent to `Printing.layoutPdf`, which shows a preview and allows the user to save or share the file.
+Dokumentasi lengkap berbahasa Indonesia tersedia di [`readme_timkerja.md`](readme_timkerja.md).
 
-## Dependencies
-```yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  pdf: ^3.13.1        # PDF document creation
-  printing: ^5.15.1   # Preview and export of PDFs on device
+## Fitur Utama
+
+| Modul | Status | Ringkasan |
+| :--- | :---: | :--- |
+| **Autentikasi & Profil** | Selesai | Registrasi, login email/kata sandi, login Google, reset kata sandi, profil, avatar, dan mode "Ingat saya". |
+| **Board & Keanggotaan** | Selesai | Board Private/Workspace/Public, kode undangan, undangan via email, persetujuan bergabung, peran per-board, dan izin anggota yang tersimpan di database. |
+| **Kanban & Realtime** | Selesai | CRUD kolom/list, kunci kolom, drag-and-drop kartu, pengurutan, penyimpanan posisi, dan sinkronisasi Supabase Realtime. |
+| **Detail Task** | Selesai | Cover, deskripsi, jadwal & pengingat, subtask, komentar dengan @mention, anggota yang ditugaskan, validasi manager, dan penguncian tugas overdue. |
+| **Lampiran & Berkas** | Selesai | Unggah foto/dokumen ke Supabase Storage, tautan, pratinjau, unduh lokal, serta pusat berkas yang mengagregasi lampiran tugas. |
+| **Diskusi Board** | Selesai | Chat real-time per board melalui Supabase Realtime. |
+| **Polling & Voting** | Selesai | Polling dengan opsi jawaban, batas waktu, visibilitas hasil, notifikasi, dan sinkronisasi real-time. |
+| **Notifikasi & Laporan** | Selesai | Notifikasi real-time + notifikasi sistem perangkat, deep-link ke detail task, laporan PDF, dan tiket bantuan. |
+| **Pengaturan & Tampilan** | Selesai | Tema terang/gelap, skala ukuran teks yang tersimpan di perangkat, FAQ, dan About. |
+
+## Teknologi
+
+- **Framework:** Flutter (Dart)
+- **Backend:** Supabase (PostgreSQL, Auth, Realtime, Storage)
+- **Package utama:** `supabase_flutter`, `google_fonts`, `image_picker`, `file_picker`, `dio`, `path_provider`, `open_filex`, `pdf`, `printing`, `shared_preferences`, `flutter_local_notifications`
+
+## Menjalankan Proyek
+
+```powershell
+git clone https://github.com/muttaqin-sun/TimKerja.git
+cd TimKerja
+git checkout develop
+flutter pub get
 ```
-Run `flutter pub get` after adding these packages.
 
-## Assets
-- **Folder:** `assets/images/report/`
-- **Logo file:** `logo_timkerja.png`
-  - The PDF service loads the logo with `rootBundle.load('assets/images/report/logo_timkerja.png')`.
-  - Replace this file with a different PNG to change the branding without touching code.
+1. Sesuaikan `SUPABASE_URL` dan `SUPABASE_ANON_KEY` di `lib/main.dart`.
+2. Siapkan proyek Supabase:
+   - Buat bucket publik `task-attachments`, `board-covers`, dan `avatars`.
+   - Pastikan skema dasar tabel dan RPC (`join_board_by_code`, `invite_board_member_by_email`) tersedia.
+   - Jalankan migrasi SQL secara berurutan di **Supabase SQL Editor**:
+     1. `docs/sql/2026-12-25_step3_board_member_permissions.sql`
+     2. `docs/sql/2026-12-25_step8_task_member_self_assign.sql`
+3. Jalankan aplikasi:
 
-## Running the Feature
-1. `flutter pub get`
-2. Start the app on an emulator or device.
-3. Open any board, tap the three‑dot menu on the header, and choose **Unduh Laporan PDF**.
-4. A preview appears; you can save or share the generated PDF.
+```powershell
+flutter run
+```
 
-## Future Enhancements (Roadmap)
-- Add bar / pie charts to the report (using `charts_flutter` or similar).
-- Persist user‑selected export location.
-- Include a loading indicator while the PDF is being built for large boards.
-- Extend the PDF to include a voting/polling summary from the Project Room.
+Detail skema database, RLS, Storage, dan Realtime ada di [`docs/DATABASE_SUPABASE.md`](docs/DATABASE_SUPABASE.md).
 
----
-*All code changes are local and have **not** been committed to the remote GitHub repository, per the user’s request.*
+## Build Rilis
+
+```powershell
+flutter clean
+flutter pub get
+flutter test
+flutter build apk --release
+flutter build appbundle --release
+```
+
+- APK: `build/app/outputs/flutter-apk/app-release.apk`
+- AAB: `build/app/outputs/bundle/release/app-release.aab`
+
+Konfigurasi signing release Android memakai `android/key.properties` dan file keystore lokal. Jangan commit file tersebut ke GitHub.
+
+## Dokumentasi
+
+1. [`readme_timkerja.md`](readme_timkerja.md) — README lengkap proyek.
+2. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Arsitektur lapisan UI, state management, service, dan realtime.
+3. [`docs/DATABASE_SUPABASE.md`](docs/DATABASE_SUPABASE.md) — Skema tabel PostgreSQL, policy RLS, Storage, dan Realtime.
+4. [`docs/MODULES_SPEC.md`](docs/MODULES_SPEC.md) — Spesifikasi alur kerja setiap fitur.
+5. [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) — Aturan branching dan rilis Git Flow.
+6. [`docs/ROADMAP_CHANGELOG.md`](docs/ROADMAP_CHANGELOG.md) — Roadmap pengembangan dan changelog rilis.
