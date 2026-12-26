@@ -10,7 +10,7 @@ import '../services/app_preferences.dart';
 enum AppTextSize {
   small(label: 'Kecil', scaleFactor: 0.9),
   normal(label: 'Normal', scaleFactor: 1.0),
-  large(label: 'Besar', scaleFactor: 1.2);
+  large(label: 'Besar', scaleFactor: 1.1);
 
   const AppTextSize({required this.label, required this.scaleFactor});
 

@@ -516,14 +516,20 @@ class _BoardScreenState extends State<BoardScreen> {
                     'Urutkan Task (Selesai ke Bawah)',
                     style: AppTextStyles.inputText,
                   ),
-                  onTap: () {
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(this.context);
                     Navigator.pop(context);
-                    AppDataController.instance.sortTasksByStatus(
-                      widget.boardId,
-                      listTitle,
-                    );
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Tugas berhasil diurutkan')),
+                    final saved = await AppDataController.instance
+                        .sortTasksByStatus(widget.boardId, listTitle);
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          saved ? 'Urutan tugas berhasil disimpan' : 'Gagal menyimpan urutan tugas. Periksa izin edit task Anda.',
+                        ),
+                        backgroundColor: saved
+                            ? AppColors.primary
+                            : AppColors.error,
+                      ),
                     );
                   },
                 ),

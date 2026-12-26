@@ -328,6 +328,7 @@ class AppDataController extends ChangeNotifier {
       'dueTime': raw['due_time'],
       'reminder': raw['reminder'] ?? '1 hari sebelumnya',
       'addMeToCard': raw['add_me_to_card'] == true,
+      'position': raw['position'] ?? 0,
       'subtasks': subtasksList,
       'comments': commentsList,
       'attachments': attachmentsList,
@@ -1706,6 +1707,25 @@ class AppDataController extends ChangeNotifier {
     return success;
   }
 
+  Future<bool> archiveBoard(String boardId) async {
+    final board = boards.firstWhere(
+      (b) => (b as Map)['id']?.toString() == boardId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (board.isEmpty) return false;
+    final boardMap = board as Map;
+    final String currentTitle = boardMap['title']?.toString() ?? 'Board';
+    final String archivedTitle = currentTitle.startsWith('[Arsip]')
+        ? currentTitle
+        : '[Arsip] $currentTitle';
+    return updateBoardSettings(
+      boardId,
+      archivedTitle,
+      boardMap['desc']?.toString() ?? '',
+      'Private',
+    );
+  }
+
   Future<bool> deleteBoard(String boardId) async {
     final success = await BoardService.deleteBoard(boardId);
     if (success) {
@@ -1840,27 +1860,73 @@ class AppDataController extends ChangeNotifier {
     }
   }
 
-  void sortTasksByStatus(String boardId, String listName) {
-    List targetTasks = tasks
-        .where(
-          (t) => (t as Map)['boardId'] == boardId && t['listName'] == listName,
-        )
-        .toList();
-    targetTasks.sort((a, b) {
-      final aMap = a as Map;
-      final bMap = b as Map;
-      bool aDone = aMap['isDone'] ?? false;
-      bool bDone = bMap['isDone'] ?? false;
-      if (aDone != bDone) return aDone ? 1 : -1;
-      String aTitle = aMap['title'] ?? '';
-      String bTitle = bMap['title'] ?? '';
-      return aTitle.toLowerCase().compareTo(bTitle.toLowerCase());
+  /// Pembanding urutan "Selesai ke Bawah": task belum selesai lebih dulu,
+  /// task selesai di bawah, masing-masing kelompok diurutkan alfabetis.
+  static int compareTasksCompletedLast(Map a, Map b) {
+    final bool aDone = a['isDone'] == true;
+    final bool bDone = b['isDone'] == true;
+    if (aDone != bDone) return aDone ? 1 : -1;
+    final String aTitle = (a['title'] ?? '').toString().toLowerCase();
+    final String bTitle = (b['title'] ?? '').toString().toLowerCase();
+    return aTitle.compareTo(bTitle);
+  }
+
+  /// Mengurutkan daftar task dengan aturan "Selesai ke Bawah" secara stabil.
+  static List<Map> sortTasksCompletedLast(Iterable<Map> source) {
+    final List<Map> sorted = source.toList();
+    final Map<String, int> originalIndexById = {
+      for (int i = 0; i < sorted.length; i++)
+        sorted[i]['id']?.toString() ?? '#$i': i,
+    };
+    sorted.sort((a, b) {
+      final int byStatus = compareTasksCompletedLast(a, b);
+      if (byStatus != 0) return byStatus;
+      final int aIndex =
+          originalIndexById[a['id']?.toString() ?? ''] ?? sorted.length;
+      final int bIndex =
+          originalIndexById[b['id']?.toString() ?? ''] ?? sorted.length;
+      return aIndex.compareTo(bIndex);
     });
-    tasks.removeWhere(
-      (t) => (t as Map)['boardId'] == boardId && t['listName'] == listName,
-    );
-    tasks.addAll(targetTasks);
+    return sorted;
+  }
+
+  /// Mengurutkan task dalam satu list (selesai ke bawah) lalu menyimpan
+  /// urutannya ke kolom `position` agar tetap bertahan setelah reload/realtime.
+  Future<bool> sortTasksByStatus(String boardId, String listName) async {
+    if (!canPerformBoardAction(boardId, 'edit_card')) return false;
+
+    final List<int> targetIndices = [];
+    final List<Map> targetTasks = [];
+    for (int i = 0; i < tasks.length; i++) {
+      final dynamic task = tasks[i];
+      if (task is Map &&
+          task['boardId']?.toString() == boardId &&
+          task['listName'] == listName) {
+        targetIndices.add(i);
+        targetTasks.add(task);
+      }
+    }
+    if (targetTasks.isEmpty) return true;
+
+    final List<Map> sortedTasks = sortTasksCompletedLast(targetTasks);
+    for (int i = 0; i < targetIndices.length; i++) {
+      sortedTasks[i]['position'] = i;
+      tasks[targetIndices[i]] = sortedTasks[i];
+    }
     notifyListeners();
+
+    final List<String> orderedIds = sortedTasks
+        .map((task) => task['id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toList();
+    final bool saved = await TaskService.saveTaskOrder(
+      boardId: boardId,
+      orderedTaskIds: orderedIds,
+    );
+    if (!saved) {
+      await loadTasksForBoard(boardId);
+    }
+    return saved;
   }
 
   Future<void> moveTaskToList(
@@ -1871,10 +1937,18 @@ class AppDataController extends ChangeNotifier {
     if (!canUserEditTask(taskId)) return;
     final taskIndex = tasks.indexWhere((t) => (t as Map)['id'] == taskId);
     if (taskIndex != -1) {
-      final task = Map.from(tasks[taskIndex] as Map);
+      final task = Map<String, dynamic>.from(tasks[taskIndex] as Map);
       final String oldList = task['listName'];
       task['listName'] = targetListName;
       tasks.removeAt(taskIndex);
+
+      final int targetCount = tasks.where((t) {
+        final tMap = t as Map;
+        return tMap['boardId']?.toString() == task['boardId']?.toString() &&
+            tMap['listName'] == targetListName;
+      }).length;
+      final int persistedPosition = targetIndex ?? targetCount;
+      task['position'] = persistedPosition;
 
       if (targetIndex != null) {
         int currentCountInTarget = 0;
@@ -1902,7 +1976,7 @@ class AppDataController extends ChangeNotifier {
       await TaskService.moveTask(
         taskId: taskId,
         targetListName: targetListName,
-        position: targetIndex,
+        position: persistedPosition,
       );
     }
   }

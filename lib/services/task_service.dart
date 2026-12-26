@@ -148,7 +148,8 @@ class TaskService {
             task_members(id, user_id)
           ''')
           .eq('board_id', boardId)
-          .order('position', ascending: true);
+          .order('position', ascending: true)
+          .order('created_at', ascending: true);
 
       return List<Map<String, dynamic>>.from(response);
     } catch (e) {
@@ -265,6 +266,29 @@ class TaskService {
     } catch (e) {
       print('ERROR moveTask [$taskId]: $e');
       rethrow;
+    }
+  }
+
+  /// Menyimpan urutan task dalam satu list ke kolom `position` Supabase.
+  /// Mengembalikan true hanya jika seluruh task berhasil diperbarui.
+  static Future<bool> saveTaskOrder({
+    required String boardId,
+    required List<String> orderedTaskIds,
+  }) async {
+    try {
+      for (int i = 0; i < orderedTaskIds.length; i++) {
+        final res = await supabase
+            .from('tasks')
+            .update({'position': i})
+            .eq('id', orderedTaskIds[i])
+            .eq('board_id', boardId)
+            .select('id');
+        if (res.isEmpty) return false;
+      }
+      return true;
+    } catch (e) {
+      debugPrint('ERROR saveTaskOrder [$boardId]: $e');
+      return false;
     }
   }
 
