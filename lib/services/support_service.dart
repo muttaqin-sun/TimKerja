@@ -34,7 +34,7 @@ class SupportService {
 
   /// Versi aplikasi yang dicatat pada metadata tiket.
   /// Samakan dengan `version` di pubspec.yaml saat merilis versi baru.
-  static const String appVersion = '1.1.0';
+  static const String appVersion = '1.2.0';
 
   static Future<bool> submitTicket(SupportTicketDraft ticket) async {
     try {
