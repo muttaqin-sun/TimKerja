@@ -30,6 +30,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
   // Hanya satu prioritas yang bisa dipilih dalam satu waktu.
   String? _selectedPriority;
   String _selectedSort = 'Terbaru';
+  String? _openingNotificationId;
 
   @override
   void initState() {
@@ -99,9 +100,12 @@ class _NotificationsTabState extends State<NotificationsTab> {
     return list;
   }
 
-  void _handleNotificationTap(Map<String, dynamic> item) {
+  Future<void> _handleNotificationTap(Map<String, dynamic> item) async {
+    if (_openingNotificationId != null) return;
+
     final String id = item['id']?.toString() ?? '';
     final String type = item['type']?.toString() ?? 'All';
+    final String typeLower = type.toLowerCase();
     final String? boardId = item['boardId']?.toString();
     final String? referenceId = item['referenceId']?.toString();
     final String subtitle = item['subtitle']?.toString() ?? '';
@@ -110,23 +114,41 @@ class _NotificationsTabState extends State<NotificationsTab> {
       AppDataController.instance.markNotificationAsRead(id);
     }
 
-    // 1. Navigasi ke Detail Task jika referenceId adalah ID task yang tersedia
-    if (referenceId != null && referenceId.isNotEmpty) {
-      final taskExists = AppDataController.instance.tasks.any(
-        (t) => t['id']?.toString() == referenceId,
-      );
-      if (taskExists) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => TaskDetailScreen(taskId: referenceId),
-          ),
+    // 1. Navigasi ke Detail Task. reference_id pada notifikasi polling dan
+    // mention ruang diskusi bukan ID task, jadi keduanya tidak di-fetch task.
+    final bool isChatMention =
+        typeLower == 'mentions' &&
+        subtitle.toLowerCase().contains('ruang diskusi');
+    final bool shouldOpenTask =
+        referenceId != null &&
+        referenceId.isNotEmpty &&
+        typeLower != 'polls' &&
+        !isChatMention;
+
+    if (shouldOpenTask) {
+      setState(() => _openingNotificationId = id);
+      try {
+        final taskLoaded = await AppDataController.instance.ensureTaskLoaded(
+          referenceId,
         );
-        return;
+        if (!mounted) return;
+        if (taskLoaded) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => TaskDetailScreen(taskId: referenceId),
+            ),
+          );
+          return;
+        }
+      } finally {
+        if (mounted && _openingNotificationId == id) {
+          setState(() => _openingNotificationId = null);
+        }
       }
     }
 
-    // 2. Navigasi berbasis Board (Chat Board atau Board Screen)
+    // 2. Fallback navigasi berbasis Board (Chat Board atau Board Screen)
     if (boardId != null && boardId.isNotEmpty) {
       final board = AppDataController.instance.boards.firstWhere(
         (b) => b['id']?.toString() == boardId,
@@ -136,8 +158,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
       if (board.isNotEmpty) {
         final String boardTitle = board['title']?.toString() ?? 'Board';
 
-        if (type == 'Mentions' &&
-            subtitle.toLowerCase().contains('ruang diskusi')) {
+        if (isChatMention) {
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -160,9 +181,13 @@ class _NotificationsTabState extends State<NotificationsTab> {
     }
 
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Notifikasi ditandai sebagai dibaca'),
-        duration: Duration(seconds: 1),
+      SnackBar(
+        content: Text(
+          shouldOpenTask
+              ? 'Tugas sudah dihapus atau tidak dapat diakses'
+              : 'Notifikasi ditandai sebagai dibaca',
+        ),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
@@ -576,6 +601,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
     final String time = item['time']?.toString() ?? '';
     final String priority = item['priority']?.toString() ?? 'Medium';
     final bool isRead = item['isRead'] == true;
+    final bool isOpening = _openingNotificationId == id;
 
     Color badgeBgColor;
     Color badgeTextColor;
@@ -681,7 +707,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
         ),
       ),
       child: GestureDetector(
-        onTap: () => _handleNotificationTap(item),
+        onTap: isOpening ? null : () => _handleNotificationTap(item),
         child: Container(
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(16),
@@ -813,11 +839,21 @@ class _NotificationsTabState extends State<NotificationsTab> {
                           ],
                         ),
                         const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 16,
-                          color: AppColors.textMuted,
-                        ),
+                        if (isOpening)
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.primary,
+                            ),
+                          )
+                        else
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: AppColors.textMuted,
+                          ),
                       ],
                     ),
                     const SizedBox(height: 6),

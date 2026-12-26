@@ -4,7 +4,6 @@ import '../data/app_data.dart';
 import '../theme/app_theme.dart';
 
 import 'dart:io';
-import 'dart:async';
 
 import '../widgets/upload_progress_card.dart';
 import '../widgets/attachment_viewer.dart';
@@ -35,7 +34,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   String _tempDescValue = '';
 
   UploadStatus _uploadStatus = UploadStatus.idle;
-  double _uploadProgress = 0.0;
   String _uploadingFileName = '';
   String? _uploadErrorMsg;
   bool _isDeletingTask = false;
@@ -217,21 +215,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
     setState(() {
       _uploadStatus = UploadStatus.uploading;
-      _uploadProgress = 0.1;
       _uploadingFileName = photo.name;
       _uploadErrorMsg = null;
-    });
-
-    final timer = Timer.periodic(const Duration(milliseconds: 200), (t) {
-      if (!mounted || _uploadStatus != UploadStatus.uploading) {
-        t.cancel();
-        return;
-      }
-      setState(() {
-        if (_uploadProgress < 0.88) {
-          _uploadProgress += 0.08;
-        }
-      });
     });
 
     try {
@@ -241,10 +226,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         fileName: photo.name,
         type: 'image',
       );
-      timer.cancel();
       if (mounted) {
         setState(() {
-          _uploadProgress = 1.0;
           _uploadStatus = UploadStatus.success;
         });
         Future.delayed(const Duration(seconds: 2), () {
@@ -254,7 +237,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         });
       }
     } catch (e) {
-      timer.cancel();
       if (mounted) {
         setState(() {
           _uploadStatus = UploadStatus.error;
@@ -274,22 +256,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
     setState(() {
       _uploadStatus = UploadStatus.uploading;
-      _uploadProgress = 0.1;
       _uploadingFileName = picked.name;
       _uploadErrorMsg = null;
-    });
-
-    // Simulasi kenaikan bertahap 10% -> 88% selama proses upload berlangsung
-    final timer = Timer.periodic(const Duration(milliseconds: 200), (t) {
-      if (!mounted || _uploadStatus != UploadStatus.uploading) {
-        t.cancel();
-        return;
-      }
-      setState(() {
-        if (_uploadProgress < 0.88) {
-          _uploadProgress += 0.08;
-        }
-      });
     });
 
     try {
@@ -299,10 +267,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         fileName: picked.name,
         type: isImg ? 'image' : 'file',
       );
-      timer.cancel();
       if (mounted) {
         setState(() {
-          _uploadProgress = 1.0;
           _uploadStatus = UploadStatus.success;
         });
         // Sembunyikan kartu setelah 2 detik menampilkan animasi centang sukses
@@ -313,7 +279,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         });
       }
     } catch (e) {
-      timer.cancel();
       if (mounted) {
         setState(() {
           _uploadStatus = UploadStatus.error;
@@ -2845,7 +2810,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                             const SizedBox(height: 8),
                             UploadProgressCard(
                               status: _uploadStatus,
-                              progress: _uploadProgress,
                               fileName: _uploadingFileName,
                               errorMessage: _uploadErrorMsg,
                             ),

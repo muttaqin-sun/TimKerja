@@ -158,6 +158,29 @@ class TaskService {
     }
   }
 
+  /// Mengambil satu task berdasarkan ID (dipakai untuk deep-link notifikasi).
+  static Future<Map<String, dynamic>?> fetchTaskById(String taskId) async {
+    if (taskId.isEmpty) return null;
+    try {
+      final response = await supabase
+          .from('tasks')
+          .select('''
+            *,
+            subtasks(id, title, is_done),
+            task_comments(id, text, created_at, profiles(name, avatar_color)),
+            task_attachments(id, name, url, type, created_at),
+            task_members(id, user_id)
+          ''')
+          .eq('id', taskId)
+          .maybeSingle();
+
+      return response == null ? null : Map<String, dynamic>.from(response);
+    } catch (e) {
+      debugPrint('ERROR fetchTaskById [$taskId]: $e');
+      return null;
+    }
+  }
+
   /// Mengambil semua task yang ditugaskan ke user atau ada di board yang diikuti
   static Future<List<Map<String, dynamic>>> fetchAllUserTasks(
     String userId,

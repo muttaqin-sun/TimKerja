@@ -363,6 +363,24 @@ class AppDataController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Memastikan satu task tersedia di state lokal. Jika belum ada (misalnya
+  /// dibuka dari notifikasi sebelum board/task dimuat), ambil dari Supabase.
+  Future<bool> ensureTaskLoaded(String taskId) async {
+    if (taskId.isEmpty) return false;
+    if (tasks.any((t) => (t as Map)['id']?.toString() == taskId)) {
+      return true;
+    }
+
+    final raw = await TaskService.fetchTaskById(taskId);
+    if (raw == null) return false;
+
+    final mapped = _mapRawTaskToLocal(raw);
+    tasks.removeWhere((t) => (t as Map)['id']?.toString() == taskId);
+    tasks.add(mapped);
+    notifyListeners();
+    return true;
+  }
+
   Future<bool> addBoardList(String boardId, String listTitle) async {
     try {
       final bId = boardId.toString();

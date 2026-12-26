@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:percent_indicator/circular_percent_indicator.dart';
 
 import '../theme/app_theme.dart';
 
@@ -7,14 +6,12 @@ enum UploadStatus { idle, uploading, success, error }
 
 class UploadProgressCard extends StatelessWidget {
   final UploadStatus status;
-  final double progress; // 0.0 sampai 1.0
   final String fileName;
   final String? errorMessage;
 
   const UploadProgressCard({
     super.key,
     required this.status,
-    required this.progress,
     required this.fileName,
     this.errorMessage,
   });
@@ -22,8 +19,6 @@ class UploadProgressCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (status == UploadStatus.idle) return const SizedBox.shrink();
-
-    final int percentInt = (progress * 100).clamp(0, 100).toInt();
 
     Color accentColor = AppColors.primary;
     String statusText = 'Mengunggah $fileName...';
@@ -49,7 +44,7 @@ class UploadProgressCard extends StatelessWidget {
             duration: const Duration(milliseconds: 350),
             transitionBuilder: (child, anim) =>
                 ScaleTransition(scale: anim, child: child),
-            child: _buildLeadingIndicator(percentInt, accentColor),
+            child: _buildLeadingIndicator(accentColor),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -81,7 +76,7 @@ class UploadProgressCard extends StatelessWidget {
     );
   }
 
-  Widget _buildLeadingIndicator(int percentInt, Color accentColor) {
+  Widget _buildLeadingIndicator(Color accentColor) {
     if (status == UploadStatus.success) {
       return Container(
         key: const ValueKey('success'),
@@ -116,23 +111,17 @@ class UploadProgressCard extends StatelessWidget {
       );
     }
 
-    return CircularPercentIndicator(
+    return SizedBox(
       key: const ValueKey('uploading'),
-      radius: 22.0,
-      lineWidth: 4.0,
-      percent: progress.clamp(0.0, 1.0),
-      animation: true,
-      animateFromLastPercent: true,
-      animationDuration: 250,
-      circularStrokeCap: CircularStrokeCap.round,
-      progressColor: accentColor,
-      backgroundColor: accentColor.withOpacity(0.15),
-      center: Text(
-        '$percentInt%',
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
+      width: 44,
+      height: 44,
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: CircularProgressIndicator(
+          strokeWidth: 3.5,
+          strokeCap: StrokeCap.round,
           color: accentColor,
+          backgroundColor: accentColor.withOpacity(0.15),
         ),
       ),
     );
